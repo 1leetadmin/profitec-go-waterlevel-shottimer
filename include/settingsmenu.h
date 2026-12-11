@@ -1,0 +1,27 @@
+#ifndef _SETTINGSMENU_H
+#define _SETTINGSMENU_H
+
+/**
+ * On-device settings menu driven by the BOOT button of the RP2040-LCD-1.28.
+ *
+ *   tap BOOT   -> next value for the current setting (wraps around)
+ *   hold BOOT  -> next setting; after the last one, save and exit
+ *   no press for SETTINGS_MENU_TIMEOUT_MS -> exit without saving
+ *
+ * The threshold page shows the live vibration level so the threshold can be
+ * set with the pump running (green = above threshold).
+ */
+namespace SettingsMenu {
+    /**
+     * True while the BOOT button is pressed.
+     */
+    bool buttonPressed();
+
+    /**
+     * Runs the menu until the user saves or it times out.
+     * Expects a cleared, lit display. Leaves the display cleared.
+     */
+    void run();
+}
+
+#endif

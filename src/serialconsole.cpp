@@ -1,0 +1,82 @@
+#include <serialconsole.h>
+#include <settings.h>
+#include <vibration.h>
+#include <Arduino.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace {
+    char line[48];
+    uint8_t lineLen = 0;
+
+    void printHelp() {
+        Serial.print(
+            "Shot detection settings:\r\n"
+            "  show            print current settings\r\n"
+            "  thresh <m/s2>   vibration threshold, e.g. thresh 0.5\r\n"
+            "  start <ms>      start debounce, e.g. start 2000\r\n"
+            "  stop <ms>       stop delay, e.g. stop 1000\r\n"
+            "  save            store settings in flash\r\n"
+            "  defaults        load defaults (use save to keep them)\r\n"
+            "  monitor         toggle live vibration readout for tuning\r\n");
+    }
+
+    void execute(char* cmd) {
+        char* arg = strchr(cmd, ' ');
+        if(arg) {
+            *arg++ = '\0';
+            while(*arg == ' ') arg++;
+        }
+
+        if(strcmp(cmd, "help") == 0 || strcmp(cmd, "?") == 0) {
+            printHelp();
+        } else if(strcmp(cmd, "show") == 0) {
+            Settings::print();
+        } else if(strcmp(cmd, "thresh") == 0 && arg && *arg) {
+            Settings::current.vibThresh = strtof(arg, nullptr);
+            Settings::clamp();
+            Settings::print();
+        } else if(strcmp(cmd, "start") == 0 && arg && *arg) {
+            long v = strtol(arg, nullptr, 10);
+            Settings::current.startDebounceMs = v < 0 ? 0 : (v > 65535 ? 65535 : v);
+            Settings::clamp();
+            Settings::print();
+        } else if(strcmp(cmd, "stop") == 0 && arg && *arg) {
+            long v = strtol(arg, nullptr, 10);
+            Settings::current.stopDelayMs = v < 0 ? 0 : (v > 65535 ? 65535 : v);
+            Settings::clamp();
+            Settings::print();
+        } else if(strcmp(cmd, "save") == 0) {
+            Settings::save();
+            Serial.print("saved\r\n");
+        } else if(strcmp(cmd, "defaults") == 0) {
+            Settings::resetDefaults();
+            Settings::print();
+        } else if(strcmp(cmd, "monitor") == 0) {
+            Vibration::setMonitor(!Vibration::monitorEnabled());
+            Serial.printf("monitor %s\r\n", Vibration::monitorEnabled() ? "on" : "off");
+        } else if(cmd[0] != '\0') {
+            Serial.printf("unknown command '%s'\r\n", cmd);
+            printHelp();
+        }
+    }
+}
+
+namespace SerialConsole {
+
+void poll() {
+    while(Serial.available() > 0) {
+        char c = (char)Serial.read();
+        if(c == '\r' || c == '\n') {
+            if(lineLen > 0) {
+                line[lineLen] = '\0';
+                execute(line);
+                lineLen = 0;
+            }
+        } else if(lineLen < sizeof(line) - 1) {
+            line[lineLen++] = (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+        }
+    }
+}
+
+}

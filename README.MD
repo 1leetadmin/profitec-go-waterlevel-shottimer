@@ -48,16 +48,38 @@ Recreating this project involves handling dangerous things like soldering irons,
 The building manual can be found [here](doc/manual/manual.pdf)
 
 ## Usage notes and configuration
-I unfortunately don't have a second machine to test how well the settings transfer to different machines, so here are some hints on how to dial in things like detection sensitivity and timings. All relevent parameters (**highlighted in bold**) can be adjusted in [include/config.h](include/config.h). You need to reflash the firmware after making any changes. Refer to the manual on how to flash the firmware. **Never connect to the display via USB when the display cable is plugged in to avoid damage to your computer.** The 5V lines of the USB port and the display cable are connected!
+I unfortunately don't have a second machine to test how well the settings transfer to different machines, so here are some hints on how to dial in things like detection sensitivity and timings. All relevent parameters (**highlighted in bold**) can be adjusted in [include/config.h](include/config.h). Shot detection can also be tuned on the device without reflashing, see below. For other parameters you need to reflash the firmware after making any changes. Refer to the manual on how to flash the firmware. **Never connect to the display via USB when the display cable is plugged in to avoid damage to your computer.** The 5V lines of the USB port and the display cable are connected!
 
-### Adjusting vibration sensing sensitivity
-The parameter for controlling vibration detection sensitivity is **WAKE_THRESH**. A lower value increases sensitivity, a higher value decreases sensitivity. The value has to be larger than 0. For different machines and mounting positions of the display, a different value for **WAKE_THRESH** may be required for reliable operation. The sensitivity affects both, the wake and timer function. A good value for **WAKE_THRESH** should wake the display when gently tapping on it and should keep the timer going reliably. My method of deciding on the threshold: you should be able to wake the display by slamming your fist on the surface on which the machine is standing on but it should not wake when placing a glass of water on that surface.
+### Tuning shot detection on the device (vibration pumps, E61 machines)
+Three shot detection settings can be changed without reflashing, and are saved to flash so they survive power cycles:
+
+| Setting | Default | What it does |
+|---|---|---|
+| Threshold | 0.50 | Minimum vibration (standard deviation of acceleration, m/s²) that counts as "pump running". Lower = more sensitive. Also used for waking the display. |
+| Start delay | 2.0 s | Vibration has to last this long before the timer starts. Filters out bumps such as locking in the portafilter. The shot is still timed from the first vibration. |
+| Stop delay | 1.0 s | Vibration has to be gone this long before the shot is over. Bridges short dips in the signal. The final time is taken at the last vibration, so this does not add to the shot time. |
+
+**On the device (BOOT button):** hold BOOT for 2 seconds to open the menu.
+- Tap BOOT to step to the next value (wraps around).
+- Hold BOOT (about 0.7 s) to go to the next setting. Holding it on the last setting saves and exits ("Saved").
+- If nothing is pressed for 30 seconds the menu closes without saving ("Cancelled").
+- The threshold page shows the live vibration level (`now 0.xx`) in green when it is above the threshold. Pull a blank shot and pick a threshold well below the green reading while the pump runs, and above the grey reading at idle.
+
+A short tap on BOOT outside the menu wakes the display.
+
+**Over USB serial** (any serial monitor, e.g. `pio device monitor`): type `help`. Commands: `show`, `thresh 0.6`, `start 1500`, `stop 1000`, `save`, `defaults`, `monitor` (prints every vibration measurement while you run the pump). Values set over serial apply right away but are only kept after `save`.
+
+The defaults come from **DEFAULT_VIB_THRESH**, **DEFAULT_START_DEBOUNCE_MS** and **DEFAULT_STOP_DELAY_MS** in [include/config.h](include/config.h).
+
+Hints for heat exchanger machines with a vibration pump (e.g. Rocket Appartamento, VBM Domobar): the boiler autofill also runs the pump. If an autofill starts the timer, raise the start delay above the length of a typical autofill on your machine.
+
+My method of deciding on the threshold: you should be able to wake the display by slamming your fist on the surface on which the machine is standing on but it should not wake when placing a glass of water on that surface.
 
 ### Adjusting waterlevel and warning threshold
 A fill level of 0 percent is shown if the sensor reports a distance of **LEVEL_MAX_DIST_MM** millimeters or more. A fill level of 100 percent is shown if the sensor reports a distance of **LEVEL_MIN_DIST_MM** millimeters or less. You can configure these two values to account for different watertank depths. The percentage below which the color of the ring will change to orange is configured with **LEVEL_BAD_PERC**.
 
 ### Shottimer
-The shottimer is displayed with a delay of two seconds, which is on purpose. When a vibration is detected, the system will timeout for two seconds and check for a vibration after that timeout. If there is still a vibration, the timer starts (taking into account the time passed during the timeout). This is done to prevent the timer activating every time someone interacts with the machine. The delay can be configured via **TIMER_TRIGGER_DELAY_MS**. Setting this to zero will start the timer instantly when the display is awake and some vibration is detected. There is also the option to adjust *how many milliseconds one timer second has* via **TIMER_INCREMENT_MS**. I noticed that the timer on my machine seems to count a bit faster than a full second and verified that with the stopwatch of my smartphone. So you have that option to sync it with your machine timer.
+The shottimer is displayed after the start delay (see above), which is on purpose: it prevents the timer activating every time someone interacts with the machine. The time passed during the start delay is included in the shot time. There is also the option to adjust *how many milliseconds one timer second has* via **TIMER_INCREMENT_MS**. I noticed that the timer on my machine seems to count a bit faster than a full second and verified that with the stopwatch of my smartphone. So you have that option to sync it with your machine timer.
 
 ### Configuring water level sensor and timer
 You can configure the system to work with or without a water level sensor:
