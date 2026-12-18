@@ -17,7 +17,12 @@
  */
 namespace SettingsMenu {
     /**
-     * True while the BOOT button is pressed.
+     * Sets up the optional external button (EXT_BUTTON_PIN).
+     */
+    void begin();
+
+    /**
+     * True while BOOT or the external button is pressed.
      */
     bool buttonPressed();
 

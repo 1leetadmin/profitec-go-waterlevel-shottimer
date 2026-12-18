@@ -53,6 +53,9 @@
 // *******************************
 //     Settings menu (BOOT button)
 // *******************************
+// Optional external push button (wired from this GPIO to GND), works exactly
+// like BOOT. GP0 is pad "GP0" on the 1.27 mm edge header. Set to -1 to disable.
+#define EXT_BUTTON_PIN 0
 // Hold BOOT this long to open the settings menu
 #define SETTINGS_HOLD_MS 2000
 // Inside the menu: a press at least this long goes to the next setting

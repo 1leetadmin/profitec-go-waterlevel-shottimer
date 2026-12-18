@@ -60,6 +60,7 @@ Three shot detection settings can be changed without reflashing, and are saved t
 | Stop delay | 1.0 s | Vibration has to be gone this long before the shot is over. Bridges short dips in the signal. The final time is taken at the last vibration, so this does not add to the shot time. |
 
 **On the device (BOOT button):** hold BOOT for 2 seconds to open the menu.
+If BOOT is hidden inside an enclosure, wire any momentary push button between **GP0** and **GND** on the board's edge header; it works exactly like BOOT (pin set by `EXT_BUTTON_PIN` in config.h).
 - Tap BOOT to step to the next value (wraps around).
 - Hold BOOT about 1 s (the screen shows `next`) and let go to go to the next setting. Holding it on the last setting saves and exits ("Saved").
 - Keep holding BOOT for 2.5 s (the screen shows `Save`) to save and exit from any page.

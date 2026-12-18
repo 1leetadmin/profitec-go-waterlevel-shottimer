@@ -196,12 +196,21 @@ namespace {
 
 namespace SettingsMenu {
 
+void begin() {
+#if EXT_BUTTON_PIN >= 0
+    pinMode(EXT_BUTTON_PIN, INPUT_PULLUP);
+#endif
+}
+
 bool buttonPressed() {
+#if EXT_BUTTON_PIN >= 0
+    if(digitalRead(EXT_BUTTON_PIN) == LOW) return true;
+#endif
     return BOOTSEL;
 }
 
 void sampleButton() {
-    if(BOOTSEL) latched = true;
+    if(buttonPressed()) latched = true;
 }
 
 bool takeLatchedPress() {

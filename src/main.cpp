@@ -377,6 +377,9 @@ void setup() {
 
     Serial.begin(9600);
 
+    // Optional external button that works like BOOT
+    SettingsMenu::begin();
+
     // Load shot detection settings from flash (defaults from config.h if none)
     Settings::load();
 
