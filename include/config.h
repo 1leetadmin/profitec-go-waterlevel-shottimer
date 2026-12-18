@@ -6,7 +6,7 @@
 // *******************************
 // Set to true if you have a water level sensor installed, false if not
 // When false, the system will display coffee-related greeting messages instead
-#define ENABLE_WATER_SENSOR true
+#define ENABLE_WATER_SENSOR false
 // Profitec Go water reservoir is ~25cm deep
 // The intake for the pump sticks out about 2cm
 // The sensor sticks around ~2cm into the tank
