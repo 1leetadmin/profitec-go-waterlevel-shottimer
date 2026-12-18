@@ -71,6 +71,8 @@
 #define SETTINGS_LONG_PRESS_MS 700
 // Menu closes without saving after this long without a button press
 #define SETTINGS_MENU_TIMEOUT_MS 30000
+// How often the live vibration level on the Threshold page is redrawn (ms)
+#define THRESH_LIVE_INTERVAL_MS 400
 // Inside the menu: a hold this long saves and exits from any page
 #define SETTINGS_SAVE_HOLD_MS 2500
 

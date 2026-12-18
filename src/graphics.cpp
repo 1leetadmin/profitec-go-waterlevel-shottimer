@@ -8,6 +8,12 @@
 
 namespace Graphics {
 
+    static void (*busyHook)() = nullptr;
+
+    void setBusyHook(void (*hook)()) {
+        busyHook = hook;
+    }
+
     void drawArc(uint8_t xCenter, uint8_t yCenter, uint8_t radius,
                 float radStart, float radEnd, uint8_t width, uint16_t color) {
 
@@ -113,6 +119,7 @@ namespace Graphics {
 
         // Iterate through columns and rows of glyph table to draw character
         for (yy = 0; yy < h; yy++) {
+            if(busyHook) busyHook();
             for (xx = 0; xx < w; xx++) {
                 if (!(bit++ & 7)) {
                     bits = bitmap[bo++];

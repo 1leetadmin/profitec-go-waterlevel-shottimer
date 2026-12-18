@@ -6,6 +6,7 @@
 #include <serialconsole.h>
 #include <textlabel.h>
 #include <display.h>
+#include <graphics.h>
 #include <orientation.h>
 #include <config.h>
 #include <themes.h>
@@ -101,7 +102,8 @@ namespace {
     Press pollButton() {
         bool tapSeen = SettingsMenu::takeLatchedPress();
         if(!SettingsMenu::buttonPressed()) {
-            // A tap that happened while the live level was being measured
+            // A tap that happened while the screen was busy (live level
+            // measured or text drawn)
             return tapSeen ? PRESS_SHORT : PRESS_NONE;
         }
         unsigned long t0 = millis();
@@ -112,6 +114,7 @@ namespace {
                 // Very long hold: save and exit from any page
                 hintLabel.show("Save", GREEN);
                 while(SettingsMenu::buttonPressed()) sleep_ms(10);
+                SettingsMenu::takeLatchedPress();  // the hold itself, not a new tap
                 return PRESS_SAVE;
             }
             if(held >= SETTINGS_LONG_PRESS_MS && !longShown) {
@@ -121,8 +124,13 @@ namespace {
             }
             sleep_ms(10);
         }
+        // The press we just handled may have been latched while the hint
+        // was drawn; don't count it again as a new tap
+        SettingsMenu::takeLatchedPress();
         if(longShown) return PRESS_LONG;
-        return (millis() - t0 >= 30) ? PRESS_SHORT : PRESS_NONE;
+        // A tap that started while the screen was busy counts even if only
+        // its last few ms are left
+        return (tapSeen || millis() - t0 >= 30) ? PRESS_SHORT : PRESS_NONE;
     }
 
     void clearLabels() {
@@ -295,6 +303,11 @@ void run() {
     unsigned long tLastMeasure = 0;
     bool saved = false;
 
+    // Catch BOOT taps while text is being drawn (drawing is slow and the
+    // live level on the Threshold page redraws often)
+    takeLatchedPress();
+    Graphics::setBusyHook(sampleButton);
+
     Display::clear(BLACK);
     drawPage(page);
 
@@ -347,7 +360,7 @@ void run() {
         if(millis() - tLastInput > SETTINGS_MENU_TIMEOUT_MS) break;
 
         // Live vibration level on the threshold page
-        if(page == PAGE_THRESH && millis() - tLastMeasure > 250) {
+        if(page == PAGE_THRESH && millis() - tLastMeasure > THRESH_LIVE_INTERVAL_MS) {
             tLastMeasure = millis();
             float level = Vibration::measure();
             char buf[16];
@@ -358,6 +371,7 @@ void run() {
         }
     }
 
+    Graphics::setBusyHook(nullptr);
     clearLabels();
     if(saved) {
         applyRotation(Settings::display.autoMode ? rotationAtEntry : Settings::display.rotation);

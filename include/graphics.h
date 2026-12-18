@@ -48,6 +48,13 @@ namespace Graphics {
                 const GFXfont *font, const GFXglyph *glyph, const uint8_t *bitmap);
 
     /**
+     * Optional function called often while text is drawn (once per glyph
+     * row). The settings menu uses it to catch short button taps during the
+     * slow pixel-by-pixel text drawing. nullptr = none.
+     */
+    void setBusyHook(void (*hook)());
+
+    /**
      * Draws a character based on its glyphIndex with lower left corner (x, y) in the given color.
      * The font, glyph and bitmap specify the pixel table of the character.
      */
