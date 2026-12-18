@@ -20,6 +20,7 @@
 #include <themes.h>
 #include <textlabel.h>
 #include <orientation.h>
+#include <buttons.h>
 
 // UI elements
 Counter counter;
@@ -190,9 +191,9 @@ void timerRoutine(long tStart) {
   unsigned long tHold = millis();
   while(millis() - tHold < SHOT_RESULT_HOLD_MS) {
     SerialConsole::poll();
-    if(SettingsMenu::buttonPressed()) {
+    if(SettingsMenu::buttonPressed() || Buttons::bPressed()) {
       // Dismiss: swallow this press so it does not also switch the theme
-      while(SettingsMenu::buttonPressed()) sleep_ms(10);
+      Buttons::waitRelease();
       break;
     }
     if(Vibration::check()) break;
@@ -317,8 +318,10 @@ void systemSleep() {
 }
 
 
+void openSettingsMenu();
+
 /**
- * Handles a press of the BOOT button. Holding it for SETTINGS_HOLD_MS opens
+ * Handles a press of the BOOT button (or external button A). Holding it for SETTINGS_HOLD_MS opens
  * the settings menu, a shorter press just wakes the display.
  */
 void handleButton() {
@@ -343,12 +346,19 @@ void handleButton() {
     return;
   }
 
-  // Long hold: open settings menu
+  openSettingsMenu();
+}
+
+
+/**
+ * Opens the settings menu and returns to the normal screen afterwards.
+ */
+void openSettingsMenu() {
   hideAll();
   Display::clear(BLACK);
   Display::setBrightness(99);
   // Wait for release so the hold is not taken as the first menu press
-  while(SettingsMenu::buttonPressed()) sleep_ms(10);
+  Buttons::waitRelease();
 
   SettingsMenu::run();
   Display::setBrightness(Themes::active().brightness);
@@ -376,6 +386,9 @@ void redrawAfterRotation() {
 void setup() {
 
     Serial.begin(9600);
+
+    // BOOT plus optional external buttons
+    Buttons::init();
 
     // Load shot detection settings from flash (defaults from config.h if none)
     Settings::load();
@@ -407,6 +420,13 @@ void loop() {
 
     if(SettingsMenu::buttonPressed()) {
       handleButton();
+      return;
+    }
+
+    // External button B: straight into the settings menu
+    if(Buttons::bPressed()) {
+      tLastVibration = millis();
+      openSettingsMenu();
       return;
     }
 

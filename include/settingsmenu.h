@@ -6,6 +6,7 @@
  *
  *   tap BOOT   -> next value for the current setting (wraps around)
  *   hold BOOT  -> next setting; after the last one, save and exit
+ *   tap button B (optional external) -> next setting, same as holding BOOT
  *   no press for SETTINGS_MENU_TIMEOUT_MS -> exit without saving
  *
  * Pages: threshold, start delay, stop delay, green until, orange until,
@@ -16,7 +17,7 @@
  */
 namespace SettingsMenu {
     /**
-     * True while the BOOT button is pressed.
+     * True while BOOT or external button A is pressed.
      */
     bool buttonPressed();
 

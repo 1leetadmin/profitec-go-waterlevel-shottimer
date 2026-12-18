@@ -61,6 +61,31 @@
 #define SETTINGS_MENU_TIMEOUT_MS 30000
 
 // *******************************
+//   External buttons (optional)
+// *******************************
+// Panel buttons wired from a free GPIO to GND (internal pull-up, no
+// resistor needed). See doc/BUTTONS.md for wiring. BOOT keeps working.
+// Set a pin to -1 if that button is not fitted.
+//
+// Button A = same as BOOT: tap = wake / next theme, hold 2s = settings menu;
+//            in the menu tap = change value, hold = next setting.
+// Button B = menu button: tap = open settings menu; in the menu
+//            tap = next setting (saves after the last one).
+//
+// GP22 and GP21 are free on the RP2040-LCD-1.28 and sit on header H2
+// (pins 7 and 9) right next to the GND pins (H2 pins 1 and 2).
+#define EXT_BUTTON_A_PIN 22
+#define EXT_BUTTON_B_PIN 21
+// true: button pulls the pin to GND (normal push button or reed switch).
+// false: module drives the pin HIGH when active (e.g. a TTP223 touch pad
+// powered from 3.3V); the pin then gets a pull-down instead.
+#define EXT_BUTTON_ACTIVE_LOW true
+// Quiet time before a new press counts (filters contact bounce)
+#define EXT_BUTTON_DEBOUNCE_MS 30
+// How long the input must stay released before the press is over
+#define EXT_BUTTON_RELEASE_MS 40
+
+// *******************************
 //         Timer settings
 // *******************************
 // If you don't need the timer, you can disable it.

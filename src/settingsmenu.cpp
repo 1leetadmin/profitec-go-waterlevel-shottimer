@@ -1,4 +1,5 @@
 #include <settingsmenu.h>
+#include <buttons.h>
 #include <settings.h>
 #include <vibration.h>
 #include <serialconsole.h>
@@ -182,7 +183,7 @@ namespace {
 namespace SettingsMenu {
 
 bool buttonPressed() {
-    return BOOTSEL;
+    return Buttons::aPressed();
 }
 
 void run() {
@@ -202,6 +203,11 @@ void run() {
         SerialConsole::poll();
 
         Press press = pollButton();
+        // External button B: tap = next setting (same as a long press of A)
+        if(press == PRESS_NONE && Buttons::bPressed()) {
+            Buttons::waitRelease();
+            press = PRESS_LONG;
+        }
         if(press != PRESS_NONE) tLastInput = millis();
 
         if(press == PRESS_SHORT) {
