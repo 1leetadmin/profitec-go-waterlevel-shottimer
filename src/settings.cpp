@@ -8,10 +8,23 @@
 // Layout of the settings block in the emulated EEPROM (last flash sector)
 namespace {
     constexpr uint32_t SETTINGS_MAGIC = 0x53313645;  // "E61S"
-    constexpr uint8_t SETTINGS_VERSION = 2;
+    constexpr uint8_t SETTINGS_VERSION = 3;
     constexpr size_t EEPROM_SIZE = 256;
 
+    struct Payload {
+        ShotSettings shot;
+        DisplaySettings display;
+    };
+
     struct StoredSettings {
+        uint32_t magic;
+        uint8_t version;
+        Payload data;
+        uint32_t checksum;
+    };
+
+    // Version 2 layout (shot settings incl. zones/theme, no display settings)
+    struct StoredSettingsV2 {
         uint32_t magic;
         uint8_t version;
         ShotSettings data;
@@ -47,6 +60,16 @@ namespace {
         return fnv1a(&s, sizeof(s));
     }
 
+    uint32_t checksum(const Payload& s) {
+        return fnv1a(&s, sizeof(s));
+    }
+
+    uint16_t normRotation(int r) {
+        r %= 360;
+        if(r < 0) r += 360;
+        return (uint16_t)(((r + 45) / 90 % 4) * 90);
+    }
+
     bool eepromStarted = false;
 
     void ensureEeprom() {
@@ -68,6 +91,18 @@ ShotSettings current = {
     DEFAULT_TARGET_SEC,
     DEFAULT_THEME
 };
+
+DisplaySettings display = {
+    ROTATION, 0, 0, ROTATION, 0.0f
+};
+
+void resetDisplayDefaults() {
+    display.rotation = ROTATION;
+    display.autoMode = 0;
+    display.refValid = 0;
+    display.refRotation = ROTATION;
+    display.refAngle = 0.0f;
+}
 
 void resetDefaults() {
     current.vibThresh = DEFAULT_VIB_THRESH;
@@ -93,6 +128,14 @@ void clamp() {
     if(current.greenEndSec >= current.orangeEndSec) current.greenEndSec = current.orangeEndSec - 1;
     if(current.greenEndSec < ZONE_MIN_SEC) current.greenEndSec = ZONE_MIN_SEC;
     if(current.theme >= Themes::COUNT) current.theme = 0;
+    display.rotation = normRotation(display.rotation);
+    display.refRotation = normRotation(display.refRotation);
+    if(display.autoMode > 2) display.autoMode = 0;
+    if(display.refValid > 1) display.refValid = 0;
+    if(!(display.refAngle >= -360.0f && display.refAngle <= 360.0f)) {  // also catches NaN
+        display.refAngle = 0.0f;
+        display.refValid = 0;
+    }
 }
 
 bool load() {
@@ -104,6 +147,7 @@ bool load() {
         StoredSettingsV1 old;
         EEPROM.get(0, old);
         resetDefaults();
+        resetDisplayDefaults();
         if(old.checksum == fnv1a(&old.data, sizeof(old.data))) {
             current.vibThresh = old.data.vibThresh;
             current.startDebounceMs = old.data.startDebounceMs;
@@ -113,13 +157,28 @@ bool load() {
         }
         return false;
     }
+    if(stored.magic == SETTINGS_MAGIC && stored.version == 2) {
+        // Previous firmware without display settings
+        StoredSettingsV2 old;
+        EEPROM.get(0, old);
+        resetDefaults();
+        resetDisplayDefaults();
+        if(old.checksum == checksum(old.data)) {
+            current = old.data;
+            clamp();
+            return true;
+        }
+        return false;
+    }
     if(stored.magic != SETTINGS_MAGIC
        || stored.version != SETTINGS_VERSION
        || stored.checksum != checksum(stored.data)) {
         resetDefaults();
+        resetDisplayDefaults();
         return false;
     }
-    current = stored.data;
+    current = stored.data.shot;
+    display = stored.data.display;
     clamp();
     return true;
 }
@@ -131,8 +190,9 @@ void save() {
     memset(&stored, 0, sizeof(stored));
     stored.magic = SETTINGS_MAGIC;
     stored.version = SETTINGS_VERSION;
-    stored.data = current;
-    stored.checksum = checksum(current);
+    stored.data.shot = current;
+    stored.data.display = display;
+    stored.checksum = checksum(stored.data);
     EEPROM.put(0, stored);
     EEPROM.commit();
 }
@@ -145,6 +205,13 @@ void print() {
     Serial.printf("orange %u   (orange until, s; red after)\r\n", current.orangeEndSec);
     Serial.printf("target %u   (ring full at, s)\r\n", current.targetSec);
     Serial.printf("theme  %u   (%s)\r\n", current.theme, Themes::get(current.theme).name);
+    if(display.autoMode) {
+        Serial.printf("rotate auto%c   (auto-orient; calibrated: %s, ref %u deg at %.0f deg)\r\n",
+            display.autoMode == 1 ? 'a' : 'b', display.refValid ? "yes" : "no",
+            display.refRotation, display.refAngle);
+    } else {
+        Serial.printf("rotate %u   (display rotation, deg)\r\n", display.rotation);
+    }
 }
 
 }

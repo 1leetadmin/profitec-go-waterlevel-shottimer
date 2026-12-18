@@ -67,7 +67,16 @@ Three shot detection settings can be changed without reflashing, and are saved t
 
 A short tap on BOOT outside the menu wakes the display; if the display is already on it switches to the next theme.
 
-**Over USB serial** (any serial monitor, e.g. `pio device monitor`): type `help`. Commands: `show`, `thresh 0.6`, `start 1500`, `stop 1000`, `save`, `defaults`, `monitor` (prints every vibration measurement while you run the pump). Values set over serial apply right away but are only kept after `save`.
+**Display rotation** (last page of the menu, 8/8 "Rotation"): tap to cycle `0`, `90`, `180`, `270`, `Auto A`, `Auto B`. The screen turns as you tap, so pick the one that reads upright, then hold to save. Only the picture turns; shot detection uses all three IMU axes and is not affected.
+
+Auto-orient turns the picture by itself when the board is turned (for example a different mounting on another machine). To set it up:
+1. Pick the fixed rotation that reads upright and save.
+2. Open the menu again, choose `Auto A` and save. The current rotation and the direction of gravity are stored as the reference.
+3. Turn the board a quarter turn and wait about 10 seconds. If the picture turns the wrong way (upside down instead of upright), choose `Auto B` the same way.
+
+Auto-orient only looks at gravity after the pump has been quiet for 5 s, ignores samples with vibration, filters heavily and waits for a new position to hold for 3 s, so it never turns during a shot. It needs the board standing up (not lying flat); when it is nearly flat the rotation is kept. Tuning values are the `ORIENT_*` defines in [include/config.h](include/config.h).
+
+**Over USB serial** (any serial monitor, e.g. `pio device monitor`): type `help`. Commands: `show`, `thresh 0.6`, `start 1500`, `stop 1000`, `save`, `defaults`, `monitor` (prints every vibration measurement while you run the pump), `rotate 90` / `rotate autoa` / `rotate autob`, `orient` (shows the gravity reading). Values set over serial apply right away but are only kept after `save`.
 
 The defaults come from **DEFAULT_VIB_THRESH**, **DEFAULT_START_DEBOUNCE_MS** and **DEFAULT_STOP_DELAY_MS** in [include/config.h](include/config.h).
 

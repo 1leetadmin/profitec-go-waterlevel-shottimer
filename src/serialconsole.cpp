@@ -2,6 +2,8 @@
 #include <settings.h>
 #include <vibration.h>
 #include <themes.h>
+#include <orientation.h>
+#include <display.h>
 #include <Arduino.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +25,12 @@ namespace {
             "  theme <n>       UI theme 0-4 (Classic Zones Digits Night Mono)\r\n"
             "  save            store settings in flash\r\n"
             "  defaults        load defaults (use save to keep them)\r\n"
-            "  monitor         toggle live vibration readout for tuning\r\n");
+            "  monitor         toggle live vibration readout for tuning\r\n"
+            "Display:\r\n"
+            "  rotate <deg>    0, 90, 180 or 270 (use save to keep it)\r\n"
+            "  rotate autoa    auto-orient, calibrated to the rotation showing now\r\n"
+            "  rotate autob    same, other turning direction (if A turns the wrong way)\r\n"
+            "  orient          show gravity reading used for auto-orient\r\n");
     }
 
     void execute(char* cmd) {
@@ -61,6 +68,29 @@ namespace {
             else Settings::current.theme = b;
             Settings::clamp();
             Settings::print();
+        } else if(strcmp(cmd, "rotate") == 0 && arg && *arg) {
+            DisplaySettings& d = Settings::display;
+            if(strcmp(arg, "autoa") == 0 || strcmp(arg, "autob") == 0) {
+                uint16_t now = Display::getRotation();
+                d.autoMode = (arg[4] == 'a') ? 1 : 2;
+                d.rotation = now;
+                if(!Orientation::calibrate(now)) {
+                    Serial.print("board is lying flat: auto-orient cannot calibrate here\r\n");
+                }
+            } else {
+                long v = strtol(arg, nullptr, 10);
+                if(v != 0 && v != 90 && v != 180 && v != 270) {
+                    Serial.print("rotation must be 0, 90, 180 or 270\r\n");
+                    return;
+                }
+                d.autoMode = 0;
+                d.rotation = (uint16_t)v;
+                Orientation::calibrate(d.rotation);
+            }
+            Settings::clamp();
+            Settings::print();
+        } else if(strcmp(cmd, "orient") == 0) {
+            Orientation::print();
         } else if(strcmp(cmd, "save") == 0) {
             Settings::save();
             Serial.print("saved\r\n");

@@ -4,6 +4,7 @@
 #include <serialconsole.h>
 #include <textlabel.h>
 #include <display.h>
+#include <orientation.h>
 #include <config.h>
 #include <themes.h>
 #include <Arduino.h>
@@ -34,7 +35,23 @@ namespace {
         return steps[0];
     }
 
-    enum Page { PAGE_THRESH = 0, PAGE_START, PAGE_STOP, PAGE_GREEN, PAGE_ORANGE, PAGE_TARGET, PAGE_THEME, PAGE_COUNT };
+    enum Page { PAGE_THRESH = 0, PAGE_START, PAGE_STOP, PAGE_GREEN, PAGE_ORANGE, PAGE_TARGET, PAGE_THEME, PAGE_ROTATE, PAGE_COUNT };
+
+    // Rotation page choices: 0..3 = 0/90/180/270 degrees, 4 = Auto A, 5 = Auto B
+    constexpr int ROT_CHOICES = 6;
+    int rotChoice = 0;
+    // Rotation showing when the menu was opened (assumed to look right)
+    uint16_t rotationAtEntry = 0;
+
+    int choiceFromSettings() {
+        if(Settings::display.autoMode == 1) return 4;
+        if(Settings::display.autoMode == 2) return 5;
+        return Settings::display.rotation / 90;
+    }
+
+    uint16_t previewRotation() {
+        return rotChoice < 4 ? rotChoice * 90 : rotationAtEntry;
+    }
     enum Press { PRESS_NONE, PRESS_SHORT, PRESS_LONG };
 
     TextLabel pageLabel(120, 62);
@@ -55,6 +72,23 @@ namespace {
             sleep_ms(10);
         }
         return (millis() - t0 >= 30) ? PRESS_SHORT : PRESS_NONE;
+    }
+
+    void clearLabels() {
+        pageLabel.hide();
+        titleLabel.hide();
+        valueLabel.hide();
+        hintLabel.hide();
+    }
+
+    // Turns the whole screen if needed. Returns true if it was turned
+    // (labels are then cleared and must be drawn again).
+    bool applyRotation(uint16_t rotation) {
+        if(Display::getRotation() == rotation) return false;
+        clearLabels();
+        Display::setRotation(rotation);
+        Display::clear(BLACK);
+        return true;
     }
 
     void drawPage(Page page) {
@@ -90,6 +124,11 @@ namespace {
             case PAGE_THEME:
                 titleLabel.show("Theme", CYAN);
                 snprintf(buf, sizeof(buf), "%s", Themes::active().name);
+                break;
+            case PAGE_ROTATE:
+                titleLabel.show("Rotation", CYAN);
+                if(rotChoice < 4) snprintf(buf, sizeof(buf), "%d", rotChoice * 90);
+                else snprintf(buf, sizeof(buf), "Auto %c", rotChoice == 4 ? 'A' : 'B');
                 break;
             default:
                 break;
@@ -127,18 +166,17 @@ namespace {
             case PAGE_THEME:
                 Settings::current.theme = (Settings::current.theme + 1) % Themes::COUNT;
                 break;
+            case PAGE_ROTATE:
+                rotChoice = (rotChoice + 1) % ROT_CHOICES;
+                // Preview: the menu itself turns so the right one is easy to spot
+                applyRotation(previewRotation());
+                break;
             default:
                 break;
         }
         Settings::clamp();
     }
 
-    void clearLabels() {
-        pageLabel.hide();
-        titleLabel.hide();
-        valueLabel.hide();
-        hintLabel.hide();
-    }
 }
 
 namespace SettingsMenu {
@@ -149,6 +187,9 @@ bool buttonPressed() {
 
 void run() {
     ShotSettings backup = Settings::current;
+    DisplaySettings displayBackup = Settings::display;
+    rotationAtEntry = Display::getRotation();
+    rotChoice = choiceFromSettings();
     Page page = PAGE_THRESH;
     unsigned long tLastInput = millis();
     unsigned long tLastMeasure = 0;
@@ -170,6 +211,19 @@ void run() {
             hintLabel.hide();
             page = (Page)(page + 1);
             if(page >= PAGE_COUNT) {
+                hintLabel.show("...", WHITE);
+                DisplaySettings& d = Settings::display;
+                if(rotChoice < 4) {
+                    d.autoMode = 0;
+                    d.rotation = rotChoice * 90;
+                    Orientation::calibrate(d.rotation);
+                } else {
+                    // Calibrate auto mode against the rotation that was
+                    // showing when the menu was opened
+                    d.autoMode = (rotChoice == 4) ? 1 : 2;
+                    d.rotation = rotationAtEntry;
+                    Orientation::calibrate(rotationAtEntry);
+                }
                 Settings::save();
                 saved = true;
                 break;
@@ -193,9 +247,12 @@ void run() {
 
     clearLabels();
     if(saved) {
+        applyRotation(Settings::display.autoMode ? rotationAtEntry : Settings::display.rotation);
         valueLabel.show("Saved", GREEN);
     } else {
         Settings::current = backup;
+        Settings::display = displayBackup;
+        applyRotation(rotationAtEntry);
         valueLabel.show("Cancelled", GRAY);
     }
     sleep_ms(1000);

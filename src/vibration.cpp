@@ -7,6 +7,7 @@
 namespace {
     float acc_xyz[IMU_N_SAMPLES][3];
     float level = 0;
+    float meanXyz[3] = {0, 0, 0};
     bool monitor = false;
 }
 
@@ -25,6 +26,7 @@ float measure() {
         float mean = 0;
         for(int j = 0; j < IMU_N_SAMPLES; j++) mean += acc_xyz[j][axis];
         mean /= IMU_N_SAMPLES;
+        meanXyz[axis] = mean;
 
         float var = 0;
         for(int j = 0; j < IMU_N_SAMPLES; j++) {
@@ -45,6 +47,12 @@ float measure() {
 
 bool check() {
     return measure() > Settings::current.vibThresh;
+}
+
+void lastMean(float out[3]) {
+    out[0] = meanXyz[0];
+    out[1] = meanXyz[1];
+    out[2] = meanXyz[2];
 }
 
 float lastLevel() {

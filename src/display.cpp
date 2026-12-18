@@ -375,32 +375,38 @@ namespace Display {
         }
     }
 
+    // Active rotation in degrees (0, 90, 180, 270). Only affects drawing,
+    // never the IMU axes used for shot detection.
+    static uint16_t rotation = ROTATION;
+
+    void setRotation(uint16_t degrees) {
+        degrees %= 360;
+        rotation = (degrees / 90) * 90;
+    }
+
+    uint16_t getRotation() {
+        return rotation;
+    }
+
     void setPixel(uint16_t x, uint16_t y, uint16_t color) {
         // Decide on pixel position based on rotation and select it.
-        switch(ROTATION) {
+        // Drawing code uses 0..239 on both axes.
+        if(x >= LCD_WIDTH || y >= LCD_HEIGHT) return;
+        switch(rotation) {
             case 90:
-                // Mounted to right side of machine
-                setWindow(y,LCD_HEIGHT-x,y,LCD_HEIGHT-x);
+                setWindow(y, LCD_HEIGHT-1-x, y, LCD_HEIGHT-1-x);
                 break;
 
             case 180:
-                // Mounted to bottom of machine
-                setWindow(
-                    LCD_WIDTH-x,
-                    LCD_HEIGHT-y,
-                    LCD_WIDTH-x,
-                    LCD_HEIGHT-y);
+                setWindow(LCD_WIDTH-1-x, LCD_HEIGHT-1-y, LCD_WIDTH-1-x, LCD_HEIGHT-1-y);
                 break;
 
             case 270:
-                // Mounted to left side of machine
-                setWindow(LCD_WIDTH-y,x,LCD_WIDTH-y,x);
+                setWindow(LCD_WIDTH-1-y, x, LCD_WIDTH-1-y, x);
                 break;
 
             default:
-                // Mounted to top of machine
-                // Includes 0° rotation
-                setWindow(x,y,x,y);
+                setWindow(x, y, x, y);
                 break;
         }
         // Paint pixel in desired color.

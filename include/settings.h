@@ -27,6 +27,21 @@ struct ShotSettings {
     uint8_t theme;
 };
 
+/**
+ * Display orientation settings, also persisted to flash.
+ */
+struct DisplaySettings {
+    // Manual rotation in degrees: 0, 90, 180 or 270
+    uint16_t rotation;
+    // 0 = manual rotation, 1 = auto-orient (direction A), 2 = auto-orient (direction B)
+    uint8_t autoMode;
+    // Auto-orient calibration: the rotation that looked right ...
+    uint8_t refValid;
+    uint16_t refRotation;
+    // ... and the gravity angle (degrees, in the IMU X/Y plane) measured at that moment
+    float refAngle;
+};
+
 namespace Settings {
     // Allowed ranges (also used to validate data read from flash / serial)
     constexpr float VIB_THRESH_MIN = 0.05f;
@@ -40,6 +55,7 @@ namespace Settings {
 
     // Active settings
     extern ShotSettings current;
+    extern DisplaySettings display;
 
     /**
      * Loads settings from flash. Falls back to the defaults from config.h
@@ -57,6 +73,11 @@ namespace Settings {
      * Resets the active settings to the defaults from config.h (not saved).
      */
     void resetDefaults();
+
+    /**
+     * Resets the display settings to the defaults (ROTATION from config.h, no auto-orient).
+     */
+    void resetDisplayDefaults();
 
     /**
      * Clamps all active settings into their allowed ranges.

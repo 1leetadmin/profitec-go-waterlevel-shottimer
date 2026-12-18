@@ -19,6 +19,7 @@
 #include <settingsmenu.h>
 #include <themes.h>
 #include <textlabel.h>
+#include <orientation.h>
 
 // UI elements
 Counter counter;
@@ -360,6 +361,18 @@ void handleButton() {
 }
 
 
+/**
+ * Redraws the screen after the display rotation changed.
+ */
+void redrawAfterRotation() {
+  hideAll();
+  Display::clear(BLACK);
+  if(isAwake) {
+    levelRoutine(TRANSITION_TIME_SHORT_MS);
+  }
+}
+
+
 void setup() {
 
     Serial.begin(9600);
@@ -373,6 +386,9 @@ void setup() {
 
     // Initialize IMU
     QMI8658_init();
+
+    // Display rotation (manual, or auto from gravity)
+    Orientation::begin();
 
     // Initialize level sensor only if enabled
     if(ENABLE_WATER_SENSOR) {
@@ -404,6 +420,14 @@ void loop() {
     if(isVibrating) {
       if(!isVibratingPrev) tVibrationOnset = millis();
       tLastVibration = millis();
+    }
+
+    // Auto-orient: only fed while nothing is happening. The shot timer
+    // runs in its own loop (timerRoutine), so the screen can't turn mid-shot.
+    bool idle = !isVibrating && (millis() - tLastVibration) > ORIENT_IDLE_MS;
+    if(Orientation::update(idle)) {
+      redrawAfterRotation();
+      return;
     }
 
     if(!isAwake && isVibrating) {

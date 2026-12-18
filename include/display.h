@@ -120,6 +120,14 @@ namespace Display {
      * Updates a single pixel at position (x, y) with the given color
      */
     void setPixel(uint16_t x, uint16_t y, uint16_t color);
+
+    /**
+     * Sets the drawing rotation in degrees (0, 90, 180, 270; other values are
+     * rounded down to a multiple of 90). Already drawn pixels are not moved,
+     * so clear and redraw after changing it.
+     */
+    void setRotation(uint16_t degrees);
+    uint16_t getRotation();
 }
 
 /**

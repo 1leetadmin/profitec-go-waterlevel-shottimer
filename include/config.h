@@ -134,14 +134,34 @@
 // *******************************
 //        Display settings
 // *******************************
-// Rotation of display
-// Depending on the side at which the sensor is mounted, a different rotation
-// value is required:
+// Default rotation of display (used until another one is saved on the device).
+// It can be changed on the device: hold BOOT 2s, then long-press to the
+// "Rotation" page (0, 90, 180, 270, Auto A, Auto B). Saved to flash.
+// Upstream mounting guide:
 // Right:       90
 // Left:        270
 // Top:         0
 // Bottom:      180
 #define ROTATION 270
+
+// Auto-orient (only used when "Auto A" / "Auto B" is chosen in the menu)
+// Main loop only looks at gravity after the pump has been quiet this long (ms)
+#define ORIENT_IDLE_MS 5000
+// A sample only counts if its vibration level is below this fraction of the
+// shot threshold
+#define ORIENT_QUIET_FRACTION 0.5f
+// Low-pass filter weight per sample (one sample about every 100 ms)
+#define ORIENT_FILTER_ALPHA 0.08f
+// Samples needed before the filter is trusted
+#define ORIENT_MIN_SAMPLES 30
+// A new rotation must hold this long before the screen turns (ms)
+#define ORIENT_STABLE_MS 3000
+// Hysteresis: a new quarter turn is only taken when the gravity angle is
+// within this many degrees of its centre (45 = no hysteresis)
+#define ORIENT_CAPTURE_DEG 30.0f
+// Gravity component in the display plane needed to tell up from down (m/s^2).
+// Below this the board is lying nearly flat and the rotation is kept.
+#define ORIENT_MIN_INPLANE 5.0f
 // Time after which the display goes dark when no vibration was detected
 #define SLEEP_TIMEOUT_MS 60000
 // Delay between dimming steps. Dimming is performed from 100 to 0 in decrements of 1.
