@@ -25,36 +25,43 @@ presses.
 
 ## Where to connect
 
-The pins are on the 2x10 **1.27 mm pitch** header **H2** on the back of the
-board. Check the silkscreen labels on your board before soldering.
+The pins are on the 2x10 **1.27 mm pitch** female header **H2** on the back
+of the board. Pin numbers below are Waveshare's, from the official pinout
+image (RP2040-LCD-1.28-details-3.jpg on the Waveshare wiki).
+
+Holes counted from the GND end of H2:
+
+| Hole from GND end | Inner row (towards the chip) | Outer row (board edge) |
+| --- | --- | --- |
+| 1 | **GND** (20) | GND (19) |
+| 2 | VSYS 5 V (18) - avoid | ADC_AVDD 3.3 V (17) |
+| 3 | GP23 IMU INT1 (16) | BOOT (15) |
+| 4 | **GP22 = button A** (14) | RUN, resets the board (13) |
+| 5 | **GP21 = button B** (12) | GP29 battery ADC (11) |
+| 6-10 | GP20 ... GP16 | GP28, GP27, GP26, GP25, GP24 |
 
 ```
-            H2 (back of board, 1.27 mm pitch)
-        odd row          even row
-   pin 1  GND  [x]   [ ]  GND       pin 2
-   pin 3  VSYS [ ]   [ ]  ADC_AVDD  pin 4
-   pin 5  GP23 [ ]   [ ]  BOOT      pin 6
-   pin 7  GP22 [A]   [ ]  RUN       pin 8   <- RUN resets the board
-   pin 9  GP21 [B]   [ ]  GP29      pin 10
-   ...
-```
-
-```
-   GP22 (H2-7) ────────┐
+   GP22 (H2-14) ───────┐
                        │   button A (normally open)
-   GND  (H2-1) ────────┤
+   GND  (H2-20) ───────┤
                        │   button B (optional)
-   GP21 (H2-9) ────────┘
+   GP21 (H2-12) ───────┘
 ```
 
 Both buttons share the one GND wire: each button has one leg on GND and the
 other on its GPIO.
 
+Check before wiring, with a multimeter:
+1. Board unplugged: both GND holes (hole 1, both rows) beep against the
+   metal shell of the USB-C socket.
+2. USB plugged in: hole 2 of the inner row reads about 5 V to GND, hole 2 of
+   the outer row about 3.3 V. That tells you which row is which.
+
 Careful:
-- H2 pin 3 is **VSYS (5 V)**. A wire on pin 3 instead of pin 1 would put 5 V
-  on a GPIO when the button is pressed. Count pins from the GND label.
-- H2 pin 8 is **RUN**: a button there resets the board instead.
-- GP23/GP24 are the IMU interrupt lines and GP29 is the battery ADC. Leave them.
+- Hole 2 of the inner row is **VSYS (5 V)**. A button there would put 5 V on
+  a GPIO. Use single pins rather than one strip so nothing can shift a hole.
+- RUN resets the board. GP23/GP24 are the IMU interrupt lines and GP29 is the
+  battery ADC. Leave them.
 
 Other free pins if you need them: GP0-GP5, GP13-GP20, GP26-GP28
 (GP4/GP5 are used by the optional water level sensor). Change
@@ -69,6 +76,6 @@ Other free pins if you need them: GP0-GP5, GP13-GP20, GP26-GP28
 - **TTP223 capacitive touch pad** behind a thin (1-2 mm) wall: no hole.
   Power it from 3.3 V (not VSYS, the RP2040 pins are not 5 V tolerant) and
   set `EXT_BUTTON_ACTIVE_LOW false`. Steam and water drops can trigger it.
-- **Zero-firmware option**: H2 pin 6 is the BOOT line itself, so a button
-  from H2-6 to GND behaves exactly like BOOT. It is the flash chip-select
+- **Zero-firmware option**: H2-15 is the BOOT line itself, so a button
+  from BOOT (H2-15) to GND behaves exactly like BOOT. It is the flash chip-select
   line, so keep that wire very short; the GPIO route above is safer.

@@ -73,7 +73,7 @@
 //            tap = next setting (saves after the last one).
 //
 // GP22 and GP21 are free on the RP2040-LCD-1.28 and sit on header H2
-// (pins 7 and 9) right next to the GND pins (H2 pins 1 and 2).
+// (Waveshare pin numbers 14 and 12) near the GND pins (H2 19 and 20).
 #define EXT_BUTTON_A_PIN 22
 #define EXT_BUTTON_B_PIN 21
 // true: button pulls the pin to GND (normal push button or reed switch).
