@@ -190,7 +190,7 @@ void timerRoutine(long tStart) {
   unsigned long tHold = millis();
   while(millis() - tHold < SHOT_RESULT_HOLD_MS) {
     SerialConsole::poll();
-    if(SettingsMenu::buttonPressed()) {
+    if(SettingsMenu::buttonPressed() || SettingsMenu::takeLatchedPress()) {
       // Dismiss: swallow this press so it does not also switch the theme
       while(SettingsMenu::buttonPressed()) sleep_ms(10);
       break;
@@ -405,8 +405,9 @@ void loop() {
 
     SerialConsole::poll();
 
-    if(SettingsMenu::buttonPressed()) {
+    if(SettingsMenu::buttonPressed() || SettingsMenu::takeLatchedPress()) {
       handleButton();
+      SettingsMenu::takeLatchedPress();  // a press is handled once
       return;
     }
 
@@ -440,6 +441,8 @@ void loop() {
         timerRoutine(tVibrationOnset);
         // Vibration stopped, go back to show fill level
         levelRoutine(TRANSITION_TIME_SHORT_MS);
+        // Presses during the shot were handled there (or ignored)
+        SettingsMenu::takeLatchedPress();
       }
       // Either the shot is over or it was just a bump: the next vibration
       // starts a new onset

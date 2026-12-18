@@ -35,7 +35,8 @@ namespace {
         return steps[0];
     }
 
-    enum Page { PAGE_THRESH = 0, PAGE_START, PAGE_STOP, PAGE_GREEN, PAGE_ORANGE, PAGE_TARGET, PAGE_THEME, PAGE_ROTATE, PAGE_COUNT };
+    // Rotation and theme first: they are the ones changed most often
+    enum Page { PAGE_ROTATE = 0, PAGE_THEME, PAGE_THRESH, PAGE_START, PAGE_STOP, PAGE_GREEN, PAGE_ORANGE, PAGE_TARGET, PAGE_COUNT };
 
     // Rotation page choices: 0..3 = 0/90/180/270 degrees, 4 = Auto A, 5 = Auto B
     constexpr int ROT_CHOICES = 6;
@@ -52,7 +53,9 @@ namespace {
     uint16_t previewRotation() {
         return rotChoice < 4 ? rotChoice * 90 : rotationAtEntry;
     }
-    enum Press { PRESS_NONE, PRESS_SHORT, PRESS_LONG };
+    enum Press { PRESS_NONE, PRESS_SHORT, PRESS_LONG, PRESS_SAVE };
+
+    volatile bool latched = false;
 
     TextLabel pageLabel(120, 62);
     TextLabel titleLabel(120, 105);
@@ -60,17 +63,29 @@ namespace {
     TextLabel hintLabel(120, 195);
 
     Press pollButton() {
-        if(!SettingsMenu::buttonPressed()) return PRESS_NONE;
+        bool tapSeen = SettingsMenu::takeLatchedPress();
+        if(!SettingsMenu::buttonPressed()) {
+            // A tap that happened while the live level was being measured
+            return tapSeen ? PRESS_SHORT : PRESS_NONE;
+        }
         unsigned long t0 = millis();
+        bool longShown = false;
         while(SettingsMenu::buttonPressed()) {
-            if(millis() - t0 >= SETTINGS_LONG_PRESS_MS) {
-                // Give feedback right away, then wait for release
-                hintLabel.show("...", WHITE);
+            unsigned long held = millis() - t0;
+            if(held >= SETTINGS_SAVE_HOLD_MS) {
+                // Very long hold: save and exit from any page
+                hintLabel.show("Save", GREEN);
                 while(SettingsMenu::buttonPressed()) sleep_ms(10);
-                return PRESS_LONG;
+                return PRESS_SAVE;
+            }
+            if(held >= SETTINGS_LONG_PRESS_MS && !longShown) {
+                // Feedback: release now for the next page, keep holding to save
+                hintLabel.show("next", WHITE);
+                longShown = true;
             }
             sleep_ms(10);
         }
+        if(longShown) return PRESS_LONG;
         return (millis() - t0 >= 30) ? PRESS_SHORT : PRESS_NONE;
     }
 
@@ -185,12 +200,22 @@ bool buttonPressed() {
     return BOOTSEL;
 }
 
+void sampleButton() {
+    if(BOOTSEL) latched = true;
+}
+
+bool takeLatchedPress() {
+    bool was = latched;
+    latched = false;
+    return was;
+}
+
 void run() {
     ShotSettings backup = Settings::current;
     DisplaySettings displayBackup = Settings::display;
     rotationAtEntry = Display::getRotation();
     rotChoice = choiceFromSettings();
-    Page page = PAGE_THRESH;
+    Page page = PAGE_ROTATE;
     unsigned long tLastInput = millis();
     unsigned long tLastMeasure = 0;
     bool saved = false;
@@ -207,10 +232,10 @@ void run() {
         if(press == PRESS_SHORT) {
             stepValue(page);
             drawPage(page);
-        } else if(press == PRESS_LONG) {
+        } else if(press == PRESS_LONG || press == PRESS_SAVE) {
             hintLabel.hide();
             page = (Page)(page + 1);
-            if(page >= PAGE_COUNT) {
+            if(page >= PAGE_COUNT || press == PRESS_SAVE) {
                 hintLabel.show("...", WHITE);
                 DisplaySettings& d = Settings::display;
                 if(rotChoice < 4) {

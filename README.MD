@@ -61,13 +61,15 @@ Three shot detection settings can be changed without reflashing, and are saved t
 
 **On the device (BOOT button):** hold BOOT for 2 seconds to open the menu.
 - Tap BOOT to step to the next value (wraps around).
-- Hold BOOT (about 0.7 s) to go to the next setting. Holding it on the last setting saves and exits ("Saved").
+- Hold BOOT about 1 s (the screen shows `next`) and let go to go to the next setting. Holding it on the last setting saves and exits ("Saved").
+- Keep holding BOOT for 2.5 s (the screen shows `Save`) to save and exit from any page.
+- Page order: Rotation, Theme, Threshold, Start delay, Stop delay, Green until, Orange until, Ring full at.
 - If nothing is pressed for 30 seconds the menu closes without saving ("Cancelled").
 - The threshold page shows the live vibration level (`now 0.xx`) in green when it is above the threshold. Pull a blank shot and pick a threshold well below the green reading while the pump runs, and above the grey reading at idle.
 
 A short tap on BOOT outside the menu wakes the display; if the display is already on it switches to the next theme.
 
-**Display rotation** (last page of the menu, 8/8 "Rotation"): tap to cycle `0`, `90`, `180`, `270`, `Auto A`, `Auto B`. The screen turns as you tap, so pick the one that reads upright, then hold to save. Only the picture turns; shot detection uses all three IMU axes and is not affected.
+**Display rotation** (first page of the menu, 1/8 "Rotation"): tap to cycle `0`, `90`, `180`, `270`, `Auto A`, `Auto B`. The screen turns as you tap, so pick the one that reads upright, then hold BOOT 2.5 s to save. The rotation does not follow the board by itself unless `Auto A` or `Auto B` is chosen. Only the picture turns; shot detection uses all three IMU axes and is not affected.
 
 Auto-orient turns the picture by itself when the board is turned (for example a different mounting on another machine). To set it up:
 1. Pick the fixed rotation that reads upright and save.

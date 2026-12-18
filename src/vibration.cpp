@@ -3,6 +3,7 @@
 #include <config.h>
 #include <Arduino.h>
 #include <QMI8658.h>
+#include <settingsmenu.h>
 
 namespace {
     float acc_xyz[IMU_N_SAMPLES][3];
@@ -17,6 +18,8 @@ float measure() {
     // Read sensor IMU_N_SAMPLES times
     for(int i = 0; i < IMU_N_SAMPLES; i++) {
         QMI8658_read_acc_xyz(acc_xyz[i]);
+        // Catch short BOOT taps while the main loop is busy sampling
+        SettingsMenu::sampleButton();
         sleep_ms(IMU_READ_DELAY_MS);
     }
 
