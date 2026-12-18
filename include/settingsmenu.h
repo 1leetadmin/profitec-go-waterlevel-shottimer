@@ -2,12 +2,15 @@
 #define _SETTINGSMENU_H
 
 /**
- * On-device settings menu driven by the BOOT button of the RP2040-LCD-1.28.
+ * On-device settings menu driven by the BOOT button of the RP2040-LCD-1.28
+ * (plus the optional external buttons and rotary encoder).
  *
  *   tap BOOT          -> next value for the current setting (wraps around)
  *   hold BOOT ~1 s    -> next setting; after the last one, save and exit
  *   hold BOOT 2.5 s   -> save and exit from any page
  *   tap button B (optional external) -> next setting
+ *   turn the encoder (optional) -> change the value up or down
+ *   push the encoder -> next setting, hold it 1 s -> save and exit
  *   no press for SETTINGS_MENU_TIMEOUT_MS -> exit without saving
  *
  * Pages: rotation, theme, threshold, start delay, stop delay, green until,

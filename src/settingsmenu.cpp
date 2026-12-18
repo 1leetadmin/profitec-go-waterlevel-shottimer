@@ -1,5 +1,6 @@
 #include <settingsmenu.h>
 #include <buttons.h>
+#include <encoder.h>
 #include <settings.h>
 #include <vibration.h>
 #include <serialconsole.h>
@@ -23,17 +24,34 @@ namespace {
     const uint8_t ORANGE_MIN = 15, ORANGE_MAX = 35;
     const uint8_t TARGET_MIN = 20, TARGET_MAX = 45;
 
-    uint8_t stepSeconds(uint8_t v, uint8_t lo, uint8_t hi) {
-        return (v < lo || v >= hi) ? lo : v + 1;
+    // One second up (dir > 0) or down. wrap: past the end goes round to the
+    // other end (button taps); otherwise it stops at the end (encoder).
+    uint8_t stepSeconds(uint8_t v, uint8_t lo, uint8_t hi, int dir, bool wrap) {
+        if(dir > 0) {
+            if(v < lo) return lo;
+            if(v >= hi) return wrap ? lo : hi;
+            return v + 1;
+        }
+        if(v > hi) return hi;
+        if(v <= lo) return wrap ? hi : lo;
+        return v - 1;
     }
 
+    // Next (dir > 0) or previous preset, same wrap rule as above
     template<typename T, size_t N>
-    T nextStep(const T (&steps)[N], T current) {
-        for(size_t i = 0; i < N; i++) {
-            // small epsilon so float values from flash/serial step cleanly
-            if(steps[i] > current + (T)0.001) return steps[i];
+    T nextStep(const T (&steps)[N], T current, int dir, bool wrap) {
+        // small epsilon so float values from flash/serial step cleanly
+        const T eps = (T)0.001;
+        if(dir > 0) {
+            for(size_t i = 0; i < N; i++) {
+                if(steps[i] > current + eps) return steps[i];
+            }
+            return wrap ? steps[0] : steps[N - 1];
         }
-        return steps[0];
+        for(size_t i = N; i-- > 0;) {
+            if(steps[i] + eps < current) return steps[i];
+        }
+        return wrap ? steps[N - 1] : steps[0];
     }
 
     // Rotation and theme first: they are the ones changed most often
@@ -152,19 +170,23 @@ namespace {
         valueLabel.show(buf, WHITE);
     }
 
-    void stepValue(Page page) {
+    // One step of the current setting: dir > 0 = next value, dir < 0 =
+    // previous value. Button taps wrap around, the encoder stops at the ends
+    // (theme and rotation always go round).
+    void stepValue(Page page, int dir, bool wrap) {
+        ShotSettings& c = Settings::current;
         switch(page) {
             case PAGE_THRESH:
-                Settings::current.vibThresh = nextStep(THRESH_STEPS, Settings::current.vibThresh);
+                c.vibThresh = nextStep(THRESH_STEPS, c.vibThresh, dir, wrap);
                 break;
             case PAGE_START:
-                Settings::current.startDebounceMs = nextStep(START_STEPS, Settings::current.startDebounceMs);
+                c.startDebounceMs = nextStep(START_STEPS, c.startDebounceMs, dir, wrap);
                 break;
             case PAGE_STOP:
-                Settings::current.stopDelayMs = nextStep(STOP_STEPS, Settings::current.stopDelayMs);
+                c.stopDelayMs = nextStep(STOP_STEPS, c.stopDelayMs, dir, wrap);
                 break;
             case PAGE_GREEN:
-                Settings::current.greenEndSec = stepSeconds(Settings::current.greenEndSec, GREEN_MIN, GREEN_MAX);
+                Settings::current.greenEndSec = stepSeconds(Settings::current.greenEndSec, GREEN_MIN, GREEN_MAX, dir, wrap);
                 // Push later zones out of the way so the order stays valid
                 if(Settings::current.orangeEndSec <= Settings::current.greenEndSec)
                     Settings::current.orangeEndSec = Settings::current.greenEndSec + 1;
@@ -172,25 +194,51 @@ namespace {
                     Settings::current.targetSec = Settings::current.orangeEndSec;
                 break;
             case PAGE_ORANGE:
-                Settings::current.orangeEndSec = stepSeconds(Settings::current.orangeEndSec, ORANGE_MIN, ORANGE_MAX);
+                Settings::current.orangeEndSec = stepSeconds(Settings::current.orangeEndSec, ORANGE_MIN, ORANGE_MAX, dir, wrap);
                 if(Settings::current.targetSec < Settings::current.orangeEndSec)
                     Settings::current.targetSec = Settings::current.orangeEndSec;
                 break;
             case PAGE_TARGET:
-                Settings::current.targetSec = stepSeconds(Settings::current.targetSec, TARGET_MIN, TARGET_MAX);
+                Settings::current.targetSec = stepSeconds(Settings::current.targetSec, TARGET_MIN, TARGET_MAX, dir, wrap);
                 break;
             case PAGE_THEME:
-                Settings::current.theme = (Settings::current.theme + 1) % Themes::COUNT;
+                Settings::current.theme = (Settings::current.theme + (dir > 0 ? 1 : Themes::COUNT - 1)) % Themes::COUNT;
                 break;
             case PAGE_ROTATE:
-                rotChoice = (rotChoice + 1) % ROT_CHOICES;
-                // Preview: the menu itself turns so the right one is easy to spot
-                applyRotation(previewRotation());
+                // The preview is applied by the caller, once per input
+                rotChoice = (rotChoice + (dir > 0 ? 1 : ROT_CHOICES - 1)) % ROT_CHOICES;
                 break;
             default:
                 break;
         }
+        // Lowering a zone below an earlier one pulls the earlier one down
         Settings::clamp();
+    }
+
+    // Applies one input's worth of steps and redraws the page
+    void changeValue(Page page, int steps, bool wrap) {
+        int dir = steps > 0 ? 1 : -1;
+        for(int i = 0; i < abs(steps); i++) stepValue(page, dir, wrap);
+        // Preview: the menu itself turns so the right rotation is easy to spot
+        if(page == PAGE_ROTATE) applyRotation(previewRotation());
+        drawPage(page);
+    }
+
+    // Encoder push: short = next setting, held ENC_LONG_PRESS_MS = save and exit
+    Press pollEncoderPush() {
+        if(!Encoder::pushed()) return PRESS_NONE;
+        unsigned long t0 = millis();
+        bool saveShown = false;
+        while(Encoder::pushed()) {
+            if(!saveShown && millis() - t0 >= ENC_LONG_PRESS_MS) {
+                hintLabel.show("Save", GREEN);
+                saveShown = true;
+            }
+            sleep_ms(10);
+        }
+        // Turns made while pushing are not meant as value changes
+        Encoder::clearSteps();
+        return saveShown ? PRESS_SAVE : PRESS_LONG;
     }
 
 }
@@ -216,6 +264,7 @@ void run() {
     DisplaySettings displayBackup = Settings::display;
     rotationAtEntry = Display::getRotation();
     rotChoice = choiceFromSettings();
+    Encoder::clearSteps();
     Page page = PAGE_ROTATE;
     unsigned long tLastInput = millis();
     unsigned long tLastMeasure = 0;
@@ -233,11 +282,19 @@ void run() {
             Buttons::waitRelease();
             press = PRESS_LONG;
         }
+        // Encoder push: next setting, or hold to save
+        if(press == PRESS_NONE) press = pollEncoderPush();
         if(press != PRESS_NONE) tLastInput = millis();
 
+        // Encoder turn: change the value either way
+        int steps = Encoder::takeSteps();
+        if(steps != 0 && press == PRESS_NONE) {
+            tLastInput = millis();
+            changeValue(page, steps, false);
+        }
+
         if(press == PRESS_SHORT) {
-            stepValue(page);
-            drawPage(page);
+            changeValue(page, 1, true);
         } else if(press == PRESS_LONG || press == PRESS_SAVE) {
             hintLabel.hide();
             page = (Page)(page + 1);

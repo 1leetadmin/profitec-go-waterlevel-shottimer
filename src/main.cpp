@@ -21,6 +21,7 @@
 #include <textlabel.h>
 #include <orientation.h>
 #include <buttons.h>
+#include <encoder.h>
 
 // UI elements
 Counter counter;
@@ -45,6 +46,18 @@ bool ticksShown = false;
 // Theme preview after a short BOOT press
 bool previewActive = false;
 unsigned long tPreviewEnd = 0;
+// Theme changed with the encoder but not saved to flash yet (saved once
+// the turning stops, not on every click)
+bool themeUnsaved = false;
+
+/**
+ * Saves a theme picked with the encoder.
+ */
+void saveThemeIfChanged() {
+  if(!themeUnsaved) return;
+  themeUnsaved = false;
+  Settings::save();
+}
 
 // Ring range used while timing (gap at the bottom for the "s")
 const float TIMER_RAD_MIN = 0.2*PI;
@@ -191,9 +204,11 @@ void timerRoutine(long tStart) {
   unsigned long tHold = millis();
   while(millis() - tHold < SHOT_RESULT_HOLD_MS) {
     SerialConsole::poll();
-    if(SettingsMenu::buttonPressed() || SettingsMenu::takeLatchedPress() || Buttons::bPressed()) {
+    if(SettingsMenu::buttonPressed() || SettingsMenu::takeLatchedPress() || Buttons::bPressed()
+       || Encoder::pushed() || Encoder::takeSteps() != 0) {
       // Dismiss: swallow this press so it does not also switch the theme
       Buttons::waitRelease();
+      Encoder::clearSteps();
       break;
     }
     if(Vibration::check()) break;
@@ -354,6 +369,7 @@ void handleButton() {
  * Opens the settings menu and returns to the normal screen afterwards.
  */
 void openSettingsMenu() {
+  saveThemeIfChanged();
   hideAll();
   Display::clear(BLACK);
   Display::setBrightness(99);
@@ -372,6 +388,42 @@ void openSettingsMenu() {
 
 
 /**
+ * Encoder push outside the menu: a short push wakes the screen (and keeps
+ * it on), holding it for ENC_LONG_PRESS_MS opens the settings menu.
+ */
+void handleEncoderPush() {
+  unsigned long t0 = millis();
+  while(Encoder::pushed() && millis() - t0 < ENC_LONG_PRESS_MS) {
+    sleep_ms(10);
+  }
+  tLastVibration = millis();
+  if(millis() - t0 >= ENC_LONG_PRESS_MS) {
+    openSettingsMenu();
+  } else if(!isAwake) {
+    systemWake();
+  }
+  Encoder::waitRelease();
+  Encoder::clearSteps();
+}
+
+/**
+ * Encoder turn outside the menu: the first click wakes a dark screen,
+ * after that each click shows the next (clockwise) or previous theme.
+ */
+void handleEncoderTurn(int steps) {
+  tLastVibration = millis();
+  if(!isAwake) {
+    systemWake();
+    Encoder::clearSteps();  // turns during the wake animation don't count
+    return;
+  }
+  int n = Themes::COUNT;
+  Settings::current.theme = (uint8_t)((((int)Settings::current.theme + steps) % n + n) % n);
+  themeUnsaved = true;
+  showThemePreview();
+}
+
+/**
  * Redraws the screen after the display rotation changed.
  */
 void redrawAfterRotation() {
@@ -387,7 +439,8 @@ void redrawAfterRotation() {
  * Shows the firmware build and the active rotation for a few seconds at
  * power-up, so it is easy to confirm which build is running. Pressing
  * BOOT (or button A/B) meanwhile shows "button OK" to confirm the button
- * is detected.
+ * is detected; turning the encoder shows "turn right"/"turn left" and
+ * pushing it shows "push OK".
  */
 void showBootLabel() {
   char buf[24];
@@ -413,9 +466,21 @@ void showBootLabel() {
       t0 = millis();  // keep it up a little longer
       Buttons::waitRelease();
     }
+    // Encoder check: shows which way a turn was read, and the push switch
+    if(Encoder::pushed()) {
+      line3.show("push OK", GREEN);
+      t0 = millis();
+      Encoder::waitRelease();
+    }
+    int steps = Encoder::takeSteps();
+    if(steps != 0) {
+      line3.show(steps > 0 ? "turn right" : "turn left", GREEN);
+      t0 = millis();
+    }
     sleep_ms(10);
   }
   SettingsMenu::takeLatchedPress();
+  Encoder::clearSteps();
   line1.hide();
   line2.hide();
   line3.hide();
@@ -428,6 +493,8 @@ void setup() {
 
     // BOOT plus optional external buttons
     Buttons::init();
+    // Optional rotary encoder
+    Encoder::init();
 
     // Load shot detection settings from flash (defaults from config.h if none)
     Settings::load();
@@ -472,8 +539,20 @@ void loop() {
       return;
     }
 
+    // Rotary encoder: push = wake / hold for the menu, turn = theme
+    if(Encoder::pushed()) {
+      handleEncoderPush();
+      return;
+    }
+    int encSteps = Encoder::takeSteps();
+    if(encSteps != 0) {
+      handleEncoderTurn(encSteps);
+      return;
+    }
+
     // Theme preview over: back to the idle screen
     if(previewActive && (long)(millis() - tPreviewEnd) > 0) {
+      saveThemeIfChanged();
       hideAll();
       levelRoutine(TRANSITION_TIME_SHORT_MS);
     }
@@ -499,17 +578,20 @@ void loop() {
       // System is awake and vibrating: start the timer once the vibration
       // has lasted for the start debounce time
       if(ENABLE_TIMER && confirmShotStart(tVibrationOnset)) {
+        saveThemeIfChanged();
         timerRoutine(tVibrationOnset);
         // Vibration stopped, go back to show fill level
         levelRoutine(TRANSITION_TIME_SHORT_MS);
         // Presses during the shot were handled there (or ignored)
         SettingsMenu::takeLatchedPress();
+        Encoder::clearSteps();
       }
       // Either the shot is over or it was just a bump: the next vibration
       // starts a new onset
       isVibrating = false;
     } else if(isAwake && ((millis() - tLastVibration) > SLEEP_TIMEOUT_MS)) {
       // Sleep due to timeout
+      saveThemeIfChanged();
       systemSleep();
     }
 

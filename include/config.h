@@ -97,6 +97,38 @@
 #define EXT_BUTTON_RELEASE_MS 40
 
 // *******************************
+//   Rotary encoder (optional)
+// *******************************
+// EC11-style rotary encoder with push switch, or a KY-040 module.
+// See doc/BUTTONS.md for wiring. BOOT and buttons A/B keep working.
+// All pins sit in the same row of header H2 as GND and buttons A/B:
+//   ENC_A_PIN   GP20 = H2 pin 10  (KY-040: CLK)
+//   ENC_B_PIN   GP19 = H2 pin 8   (KY-040: DT)
+//   ENC_SW_PIN  GP18 = H2 pin 6   (KY-040: SW)
+//   ENC_POWER_PIN GP17 = H2 pin 4 (KY-040: +). Driven HIGH (3.3 V) to feed
+//   the module's own pull-up resistors. A bare encoder doesn't use it.
+// Common pin of the encoder and the switch's other leg go to GND.
+// Set a pin to -1 to disable it.
+//
+// Outside the menu: turn = next/previous theme (wakes the screen first),
+//                   push = wake / dismiss shot time,
+//                   hold push ENC_LONG_PRESS_MS = open settings menu.
+// In the menu:      turn = change value, push = next setting (saves
+//                   after the last), hold push = save and exit.
+#define ENC_A_PIN 20
+#define ENC_B_PIN 19
+#define ENC_SW_PIN 18
+#define ENC_POWER_PIN 17
+// Quarter steps per click. Most EC11/KY-040 encoders: 4. If one click
+// changes the value twice, use 2; if it takes two clicks, use 4 again
+// and check the wiring.
+#define ENC_STEPS_PER_DETENT 4
+// Turning the wrong way round? Set to true (or swap the A and B wires)
+#define ENC_REVERSE false
+// Hold the push switch this long to open the menu / save and exit (ms)
+#define ENC_LONG_PRESS_MS 1000
+
+// *******************************
 //         Timer settings
 // *******************************
 // If you don't need the timer, you can disable it.

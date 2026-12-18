@@ -25,7 +25,7 @@ namespace Buttons {
     /** True while external button B is pressed (debounced). */
     bool bPressed();
 
-    /** Waits until both buttons are released. */
+    /** Waits until all buttons (and the encoder push switch) are released. */
     void waitRelease();
 }
 

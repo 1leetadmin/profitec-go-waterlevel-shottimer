@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <buttons.h>
 #include <config.h>
+#include <encoder.h>
 
 namespace {
 
@@ -87,7 +88,8 @@ bool bPressed() {
 }
 
 void waitRelease() {
-    while(aPressed() || bPressed()) sleep_ms(10);
+    // The encoder's push switch counts as a button here too
+    while(aPressed() || bPressed() || Encoder::pushed()) sleep_ms(10);
 }
 
 }
