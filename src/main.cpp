@@ -383,6 +383,45 @@ void redrawAfterRotation() {
 }
 
 
+/**
+ * Shows the firmware build and the active rotation for a few seconds at
+ * power-up, so it is easy to confirm which build is running. Pressing
+ * BOOT (or button A/B) meanwhile shows "button OK" to confirm the button
+ * is detected.
+ */
+void showBootLabel() {
+  char buf[24];
+  TextLabel line1(120, 90);
+  TextLabel line2(120, 135);
+  TextLabel line3(120, 180);
+  snprintf(buf, sizeof(buf), "fw %s", FW_VERSION);
+  line1.show(buf, WHITE);
+  const DisplaySettings& d = Settings::display;
+  if(d.autoMode) snprintf(buf, sizeof(buf), "rot auto %c", d.autoMode == 1 ? 'A' : 'B');
+  else snprintf(buf, sizeof(buf), "rot %u", Display::getRotation());
+  line2.show(buf, CYAN);
+  Display::setBrightness(Themes::active().brightness);
+  Serial.printf("firmware %s, rotation %u%s\r\n", FW_VERSION, Display::getRotation(),
+                d.autoMode ? " (auto)" : "");
+
+  bool buttonSeen = false;
+  unsigned long t0 = millis();
+  while(millis() - t0 < BOOT_LABEL_MS) {
+    if(!buttonSeen && (SettingsMenu::buttonPressed() || Buttons::bPressed())) {
+      buttonSeen = true;
+      line3.show("button OK", GREEN);
+      t0 = millis();  // keep it up a little longer
+      Buttons::waitRelease();
+    }
+    sleep_ms(10);
+  }
+  SettingsMenu::takeLatchedPress();
+  line1.hide();
+  line2.hide();
+  line3.hide();
+}
+
+
 void setup() {
 
     Serial.begin(9600);
@@ -402,6 +441,8 @@ void setup() {
 
     // Display rotation (manual, or auto from gravity)
     Orientation::begin();
+
+    showBootLabel();
 
     // Initialize level sensor only if enabled
     if(ENABLE_WATER_SENSOR) {

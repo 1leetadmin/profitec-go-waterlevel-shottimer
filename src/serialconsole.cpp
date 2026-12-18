@@ -27,6 +27,7 @@ namespace {
             "  defaults        load defaults (use save to keep them)\r\n"
             "  monitor         toggle live vibration readout for tuning\r\n"
             "Display:\r\n"
+            "  rotation <n>    quick test: 0-3 quarter turns, applied and saved\r\n"
             "  rotate <deg>    0, 90, 180 or 270 (use save to keep it)\r\n"
             "  rotate autoa    auto-orient, calibrated to the rotation showing now\r\n"
             "  rotate autob    same, other turning direction (if A turns the wrong way)\r\n"
@@ -68,6 +69,20 @@ namespace {
             else Settings::current.theme = b;
             Settings::clamp();
             Settings::print();
+        } else if(strcmp(cmd, "rotation") == 0 && arg && *arg) {
+            // Quick test command: rotation 0-3 (quarter turns) or 0/90/180/270,
+            // applied at once and saved
+            long v = strtol(arg, nullptr, 10);
+            if(v >= 0 && v <= 3) v *= 90;
+            if(v != 0 && v != 90 && v != 180 && v != 270) {
+                Serial.print("use rotation 0, 1, 2 or 3 (or 0/90/180/270)\r\n");
+                return;
+            }
+            Settings::display.autoMode = 0;
+            Settings::display.rotation = (uint16_t)v;
+            Orientation::calibrate(Settings::display.rotation);
+            Settings::save();
+            Serial.printf("rotation %ld saved, screen turns now\r\n", v);
         } else if(strcmp(cmd, "rotate") == 0 && arg && *arg) {
             DisplaySettings& d = Settings::display;
             if(strcmp(arg, "autoa") == 0 || strcmp(arg, "autob") == 0) {

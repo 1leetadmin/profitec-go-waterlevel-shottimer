@@ -28,7 +28,8 @@ jobs:
         run: pip install --upgrade platformio
 
       - name: Build
-        run: pio run -e pico
+        # FW_VERSION is shown on screen at boot; r<N> matches release firmware-<N>
+        run: PLATFORMIO_BUILD_FLAGS="-DFW_VERSION=\\\"r${GITHUB_RUN_NUMBER}\\\"" pio run -e pico
 
       - name: Rename UF2
         run: cp .pio/build/pico/firmware.uf2 e61-shottimer-${GITHUB_SHA::7}.uf2

@@ -79,6 +79,8 @@ Auto-orient turns the picture by itself when the board is turned (for example a 
 
 Auto-orient only looks at gravity after the pump has been quiet for 5 s, ignores samples with vibration, filters heavily and waits for a new position to hold for 3 s, so it never turns during a shot. It needs the board standing up (not lying flat); when it is nearly flat the rotation is kept. Tuning values are the `ORIENT_*` defines in [include/config.h](include/config.h).
 
+**At power-up** the screen shows the build (`fw r<N>`, matching GitHub release `firmware-<N>`) and the active rotation for 3 s. Pressing BOOT (or an external button) during that time shows `button OK`, which confirms the button is detected.
+
 **Over USB serial** (any serial monitor, e.g. `pio device monitor`): type `help`. Commands: `show`, `thresh 0.6`, `start 1500`, `stop 1000`, `save`, `defaults`, `monitor` (prints every vibration measurement while you run the pump), `rotate 90` / `rotate autoa` / `rotate autob`, `orient` (shows the gravity reading). Values set over serial apply right away but are only kept after `save`.
 
 The defaults come from **DEFAULT_VIB_THRESH**, **DEFAULT_START_DEBOUNCE_MS** and **DEFAULT_STOP_DELAY_MS** in [include/config.h](include/config.h).

@@ -1,6 +1,14 @@
 #ifndef _CONFIG_H
 #define _CONFIG_H
 
+// Build label shown on screen at power-up (CI sets it to r<run number>,
+// which matches the GitHub release name firmware-<run number>)
+#ifndef FW_VERSION
+#define FW_VERSION "local"
+#endif
+// How long the build label is shown at power-up (ms)
+#define BOOT_LABEL_MS 3000
+
 // *******************************
 //    Waterlevel sensor settings
 // *******************************
