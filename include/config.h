@@ -8,6 +8,11 @@
 #endif
 // How long the build label is shown at power-up (ms)
 #define BOOT_LABEL_MS 3000
+// Logo splash shown first at power-up (ms). The picture is include/logo.h,
+// made with tools/make_logo.py. Serial "splash off" turns it off.
+#define SPLASH_MS 3000
+// Colour of the logo's bright parts (the dark parts stay black)
+#define LOGO_COLOR WHITE
 
 // *******************************
 //    Waterlevel sensor settings

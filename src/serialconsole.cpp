@@ -32,7 +32,8 @@ namespace {
             "  rotate <deg>    0, 90, 180 or 270 (use save to keep it)\r\n"
             "  rotate autoa    auto-orient, calibrated to the rotation showing now\r\n"
             "  rotate autob    same, other turning direction (if A turns the wrong way)\r\n"
-            "  orient          show gravity reading used for auto-orient\r\n");
+            "  orient          show gravity reading used for auto-orient\r\n"
+            "  splash on|off   logo at power-up (saved straight away)\r\n");
     }
 
     void execute(char* cmd) {
@@ -72,6 +73,10 @@ namespace {
             else Settings::current.theme = b;
             Settings::clamp();
             Settings::print();
+        } else if(strcmp(cmd, "splash") == 0 && arg
+                  && (strcmp(arg, "on") == 0 || strcmp(arg, "off") == 0)) {
+            Settings::setSplash(strcmp(arg, "on") == 0);
+            Serial.printf("splash %s, saved\r\n", Settings::splashEnabled() ? "on" : "off");
         } else if(strcmp(cmd, "rotation") == 0 && arg && *arg) {
             // Quick test command: rotation 0-3 (quarter turns) or 0/90/180/270,
             // applied at once and saved

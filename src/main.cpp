@@ -12,6 +12,7 @@
 #include <levelsensor.h>
 #include <statusindicator.h>
 #include <greetingdisplay.h>
+#include <logo.h>
 #include <config.h>
 #include <settings.h>
 #include <vibration.h>
@@ -487,6 +488,32 @@ void redrawAfterRotation() {
 
 
 /**
+ * Shows the logo (include/logo.h) for SPLASH_MS at power-up, the right way
+ * up for the saved rotation. A button press or encoder push skips it.
+ * Serial "splash off" turns it off.
+ */
+void showSplash() {
+  if(!Settings::splashEnabled()) return;
+  Display::drawGray4(LOGO_4BPP, LOGO_COLOR);
+  Display::setBrightness(Themes::active().brightness);
+  unsigned long t0 = millis();
+  while(millis() - t0 < SPLASH_MS) {
+    if(SettingsMenu::buttonPressed() || Buttons::bPressed()) {
+      Buttons::waitRelease();
+      break;
+    }
+    if(Encoder::pushed()) {
+      Encoder::waitRelease();
+      break;
+    }
+    sleep_ms(10);
+  }
+  SettingsMenu::takeLatchedPress();
+  Encoder::clearSteps();
+  Display::clear(BLACK);
+}
+
+/**
  * Shows the firmware build and the active rotation for a few seconds at
  * power-up, so it is easy to confirm which build is running. Pressing
  * BOOT (or button A/B) meanwhile shows "button OK" to confirm the button
@@ -560,6 +587,7 @@ void setup() {
     // Display rotation (manual, or auto from gravity)
     Orientation::begin();
 
+    showSplash();
     showBootLabel();
 
     // Initialize level sensor only if enabled

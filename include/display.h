@@ -134,6 +134,14 @@ namespace Display {
      */
     void setInverted(bool inverted);
     uint16_t getRotation();
+
+    /**
+     * Draws a full-screen 240x240 picture stored as 4-bit grey (two pixels
+     * per byte, high nibble first), honouring the current rotation.
+     * Grey 0 is black, grey 15 is fg; the shades in between are blended.
+     * Sent row by row, so it appears in one go instead of pixel by pixel.
+     */
+    void drawGray4(const uint8_t* data, uint16_t fg);
 }
 
 /**
