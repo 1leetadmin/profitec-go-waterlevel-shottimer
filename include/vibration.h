@@ -31,6 +31,16 @@ namespace Vibration {
     /**
      * When enabled, every measurement is printed to serial (for tuning).
      */
+    /**
+     * Live level without blocking (settings menu): liveReset() empties the
+     * window, liveSample() reads one sample (about 1 ms), liveLevel() gives
+     * the largest per-axis standard deviation of the last IMU_N_SAMPLES
+     * samples, or returns false until the window is full.
+     */
+    void liveReset();
+    void liveSample();
+    bool liveLevel(float& out);
+
     void setMonitor(bool enabled);
     bool monitorEnabled();
 }

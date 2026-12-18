@@ -73,6 +73,9 @@
 #define SETTINGS_MENU_TIMEOUT_MS 30000
 // How often the live vibration level on the Threshold page is redrawn (ms)
 #define THRESH_LIVE_INTERVAL_MS 400
+// Threshold page: the live level pauses this long after any button press
+// or encoder turn, so nothing else runs while the value is being changed
+#define THRESH_LIVE_PAUSE_MS 3000
 // Inside the menu: a hold this long saves and exits from any page
 #define SETTINGS_SAVE_HOLD_MS 2500
 

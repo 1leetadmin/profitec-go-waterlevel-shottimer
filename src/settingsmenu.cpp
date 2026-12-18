@@ -130,7 +130,7 @@ namespace {
         if(longShown) return PRESS_LONG;
         // A tap that started while the screen was busy counts even if only
         // its last few ms are left
-        return (tapSeen || millis() - t0 >= 30) ? PRESS_SHORT : PRESS_NONE;
+        return (tapSeen || millis() - t0 >= 15) ? PRESS_SHORT : PRESS_NONE;
     }
 
     void clearLabels() {
@@ -300,13 +300,14 @@ void run() {
     Encoder::clearSteps();
     Page page = PAGE_ROTATE;
     unsigned long tLastInput = millis();
-    unsigned long tLastMeasure = 0;
+    unsigned long tLastShow = 0;
+    unsigned long tLastSample = 0;
+    // Live level on the Threshold page waits until this time
+    unsigned long tLiveResume = 0;
+    Page livePage = PAGE_COUNT;
     bool saved = false;
 
-    // Catch BOOT taps while text is being drawn (drawing is slow and the
-    // live level on the Threshold page redraws often)
     takeLatchedPress();
-    Graphics::setBusyHook(sampleButton);
 
     Display::clear(BLACK);
     drawPage(page);
@@ -359,19 +360,36 @@ void run() {
 
         if(millis() - tLastInput > SETTINGS_MENU_TIMEOUT_MS) break;
 
-        // Live vibration level on the threshold page
-        if(page == PAGE_THRESH && millis() - tLastMeasure > THRESH_LIVE_INTERVAL_MS) {
-            tLastMeasure = millis();
-            float level = Vibration::measure();
-            char buf[16];
-            snprintf(buf, sizeof(buf), "now %.2f", level);
-            hintLabel.show(buf, level > Settings::current.vibThresh ? GREEN : GRAY);
-        } else {
-            sleep_ms(10);
+        // Live vibration level on the Threshold page. It never blocks:
+        // one sensor sample per pass, so a BOOT tap is seen exactly as on
+        // the other pages. It pauses while the value is being changed.
+        if(page == PAGE_THRESH) {
+            unsigned long now = millis();
+            if(livePage != PAGE_THRESH) {
+                Vibration::liveReset();
+                tLiveResume = now;
+            }
+            if(livePage == PAGE_THRESH && (press != PRESS_NONE || steps != 0)) {
+                tLiveResume = now + THRESH_LIVE_PAUSE_MS;
+            }
+            if((long)(now - tLiveResume) >= 0) {
+                if(now - tLastSample >= IMU_READ_DELAY_MS) {
+                    tLastSample = now;
+                    Vibration::liveSample();
+                }
+                float level;
+                if(now - tLastShow >= THRESH_LIVE_INTERVAL_MS && Vibration::liveLevel(level)) {
+                    tLastShow = now;
+                    char buf[16];
+                    snprintf(buf, sizeof(buf), "now %.2f", level);
+                    hintLabel.show(buf, level > Settings::current.vibThresh ? GREEN : GRAY);
+                }
+            }
         }
+        livePage = page;
+        sleep_ms(5);
     }
 
-    Graphics::setBusyHook(nullptr);
     clearLabels();
     if(saved) {
         applyRotation(Settings::display.autoMode ? rotationAtEntry : Settings::display.rotation);
