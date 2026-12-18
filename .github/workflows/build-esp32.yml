@@ -1,0 +1,86 @@
+name: Build ESP32 firmware
+
+on:
+  push:
+    paths:
+      - "esp32/**"
+      - "include/logo.h"
+      - ".github/workflows/build-esp32.yml"
+  pull_request:
+    paths:
+      - "esp32/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: esp32
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/penv
+          key: pio-esp32-${{ runner.os }}-${{ hashFiles('esp32/platformio.ini') }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build
+        # FW_VERSION is shown on the boot screen; esp32-r<N> matches the release tag
+        run: PLATFORMIO_BUILD_FLAGS="-DFW_VERSION=\\\"esp32-r${GITHUB_RUN_NUMBER}\\\"" pio run -e esp32
+
+      - name: Make the flash files
+        run: |
+          tools/merge_bin.sh "$HOME/.platformio/penv/bin/python -m esptool" e61-shottimer-esp32-full.bin
+          cp .pio/build/esp32/firmware.bin e61-shottimer-esp32-ota.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e61-shottimer-esp32
+          path: |
+            esp32/e61-shottimer-esp32-full.bin
+            esp32/e61-shottimer-esp32-ota.bin
+          if-no-files-found: error
+
+  release:
+    # Each push to an ESP32 branch publishes a pre-release tagged esp32-r<N>.
+    # It is never marked "latest", so the RP2040 download link stays as it is.
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'feat/esp32')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: e61-shottimer-esp32
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: esp32-r${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: ESP32 firmware r${{ github.run_number }} (${{ github.ref_name }})
+          prerelease: true
+          make_latest: false
+          body: |
+            ESP32 DevKit + 1.8" TFT + KY-040 + GY-521 build from `${{ github.ref_name }}` at ${{ github.sha }}.
+            **Untested on hardware until confirmed.**
+
+            * First time (USB): **e61-shottimer-esp32-full.bin**. Open https://espressif.github.io/esptool-js/ in Chrome or Edge,
+              Connect, set Flash Address to **0x0**, pick this file, Program. Full steps: `doc/ESP32_FLASHING.md`.
+            * Later (Wi-Fi): **e61-shottimer-esp32-ota.bin** on the timer's web page, System tab, Firmware update.
+          files: |
+            e61-shottimer-esp32-full.bin
+            e61-shottimer-esp32-ota.bin
