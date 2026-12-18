@@ -7,6 +7,7 @@
  *   tap BOOT          -> next value for the current setting (wraps around)
  *   hold BOOT ~1 s    -> next setting; after the last one, save and exit
  *   hold BOOT 2.5 s   -> save and exit from any page
+ *   tap button B (optional external) -> next setting
  *   no press for SETTINGS_MENU_TIMEOUT_MS -> exit without saving
  *
  * Pages: rotation, theme, threshold, start delay, stop delay, green until,
@@ -17,12 +18,7 @@
  */
 namespace SettingsMenu {
     /**
-     * Sets up the optional external button (EXT_BUTTON_PIN).
-     */
-    void begin();
-
-    /**
-     * True while BOOT or the external button is pressed.
+     * True while BOOT or external button A is pressed.
      */
     bool buttonPressed();
 
