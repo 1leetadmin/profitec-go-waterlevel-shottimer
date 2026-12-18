@@ -51,23 +51,38 @@ The building manual can be found [here](doc/manual/manual.pdf)
 I unfortunately don't have a second machine to test how well the settings transfer to different machines, so here are some hints on how to dial in things like detection sensitivity and timings. All relevent parameters (**highlighted in bold**) can be adjusted in [include/config.h](include/config.h). Shot detection can also be tuned on the device without reflashing, see below. For other parameters you need to reflash the firmware after making any changes. Refer to the manual on how to flash the firmware. **Never connect to the display via USB when the display cable is plugged in to avoid damage to your computer.** The 5V lines of the USB port and the display cable are connected!
 
 ### Tuning shot detection on the device (vibration pumps, E61 machines)
-Three shot detection settings can be changed without reflashing, and are saved to flash so they survive power cycles:
+These shot settings can be changed without reflashing, and are saved to flash so they survive power cycles:
 
 | Setting | Default | What it does |
 |---|---|---|
-| Threshold | 0.50 | Minimum vibration (standard deviation of acceleration, m/s²) that counts as "pump running". Lower = more sensitive. Also used for waking the display. |
+| Threshold | 0.50 | Minimum vibration (standard deviation of acceleration, m/s²) that counts as "pump running". Lower = more sensitive. Also used for waking the display. Goes from 0.02 to 3.00: rotary pumps are quiet and usually need 0.03 to 0.15, vibration pumps (Rocket, Profitec GO) 0.3 to 1.0. |
+| Alert at | 25 s | From this second on the whole screen flashes (colours inverted, full brightness) until the shot ends. Off, or 10 to 60 s. |
 | Start delay | 2.0 s | Vibration has to last this long before the timer starts. Filters out bumps such as locking in the portafilter. The shot is still timed from the first vibration. |
 | Stop delay | 1.0 s | Vibration has to be gone this long before the shot is over. Bridges short dips in the signal. The final time is taken at the last vibration, so this does not add to the shot time. |
 
 **On the device (BOOT button):** hold BOOT for 2 seconds to open the menu.
+If BOOT is hidden inside an enclosure, wire a push button between **GP22** and **GND** on header H2; it works exactly like BOOT. See [doc/BUTTONS.md](doc/BUTTONS.md).
 - Tap BOOT to step to the next value (wraps around).
-- Hold BOOT (about 0.7 s) to go to the next setting. Holding it on the last setting saves and exits ("Saved").
+- Hold BOOT about 1 s (the screen shows `next`) and let go to go to the next setting. Holding it on the last setting saves and exits ("Saved").
+- Keep holding BOOT for 2.5 s (the screen shows `Save`) to save and exit from any page.
+- Page order: Rotation, Theme, Threshold, Alert at, Start delay, Stop delay, Green until, Orange until, Ring full at.
 - If nothing is pressed for 30 seconds the menu closes without saving ("Cancelled").
 - The threshold page shows the live vibration level (`now 0.xx`) in green when it is above the threshold. Pull a blank shot and pick a threshold well below the green reading while the pump runs, and above the grey reading at idle.
 
-A short tap on BOOT outside the menu wakes the display.
+A short tap on BOOT outside the menu wakes the display; if the display is already on it switches to the next theme.
 
-**Over USB serial** (any serial monitor, e.g. `pio device monitor`): type `help`. Commands: `show`, `thresh 0.6`, `start 1500`, `stop 1000`, `save`, `defaults`, `monitor` (prints every vibration measurement while you run the pump). Values set over serial apply right away but are only kept after `save`.
+**Display rotation** (first page of the menu, 1/8 "Rotation"): tap to cycle `0`, `90`, `180`, `270`, `Auto A`, `Auto B`. The screen turns as you tap, so pick the one that reads upright, then hold BOOT 2.5 s to save. The rotation does not follow the board by itself unless `Auto A` or `Auto B` is chosen. Only the picture turns; shot detection uses all three IMU axes and is not affected.
+
+Auto-orient turns the picture by itself when the board is turned (for example a different mounting on another machine). To set it up:
+1. Pick the fixed rotation that reads upright and save.
+2. Open the menu again, choose `Auto A` and save. The current rotation and the direction of gravity are stored as the reference.
+3. Turn the board a quarter turn and wait about 10 seconds. If the picture turns the wrong way (upside down instead of upright), choose `Auto B` the same way.
+
+Auto-orient only looks at gravity after the pump has been quiet for 5 s, ignores samples with vibration, filters heavily and waits for a new position to hold for 3 s, so it never turns during a shot. It needs the board standing up (not lying flat); when it is nearly flat the rotation is kept. Tuning values are the `ORIENT_*` defines in [include/config.h](include/config.h).
+
+**At power-up** the screen shows the build (`fw r<N>`, matching GitHub release `firmware-<N>`) and the active rotation for 3 s. Pressing BOOT (or an external button) during that time shows `button OK`, which confirms the button is detected.
+
+**Over USB serial** (any serial monitor, e.g. `pio device monitor`): type `help`. Commands: `show`, `thresh 0.6`, `start 1500`, `stop 1000`, `save`, `defaults`, `monitor` (prints every vibration measurement while you run the pump), `rotate 90` / `rotate autoa` / `rotate autob`, `orient` (shows the gravity reading). Values set over serial apply right away but are only kept after `save`.
 
 The defaults come from **DEFAULT_VIB_THRESH**, **DEFAULT_START_DEBOUNCE_MS** and **DEFAULT_STOP_DELAY_MS** in [include/config.h](include/config.h).
 
@@ -97,11 +112,28 @@ You can configure the system to work with or without a water level sensor:
 
 The shot-timer function can be independently controlled with **ENABLE_TIMER**. Set it to false if you don't want the timer feature.
 
-### Timer Progress Bar
-The system includes a visual timer progress bar that fills as you approach your target shot time. Configure **TARGET_TIME_SEC** (default: 27 seconds) to set your preferred shot duration. The progress ring will:
-- Fill gradually as the timer counts up
-- Change from magenta to green when target time is reached
-- Provide visual feedback without looking at the numbers
+### Timer colour zones and themes
+While a shot runs, the ring and/or digits change colour by elapsed time:
+- **green** from 0 s until *green until* (default 20 s)
+- **orange** until *orange until* (default 25 s)
+- **red** after that. The ring is full at *ring full at* (default 30 s).
+
+All three limits are pages in the BOOT settings menu and serial commands
+(`green`, `orange`, `target`), and are saved to flash.
+
+Themes (short tap on BOOT while the screen is on cycles to the next one and
+shows a sample; the choice is saved):
+
+|#|Name|Look|
+|---|---|---|
+|0|Classic|Thick ring in zone colour, white digits|
+|1|Zones|Thick ring, coloured digits, dots outside the ring mark where orange/red start and where the ring is full|
+|2|Digits|No ring, just big coloured digits|
+|3|Night|Thin ring, dim amber/red palette, backlight at 25%|
+|4|Mono|Thin white ring and digits, zone dots only|
+
+After the pump stops, the final time stays on screen for 15 s
+(`SHOT_RESULT_HOLD_MS`); a tap on BOOT or the next shot clears it.
 
 ## Bill of materials (BoM)
 

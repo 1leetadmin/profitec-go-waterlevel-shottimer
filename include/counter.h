@@ -21,6 +21,9 @@ private:
     // Current number of digits displayed
     uint8_t _nDigits;
 
+    // Colour the digits are currently drawn in
+    uint16_t _color;
+
     // Counter position
     uint8_t _xCenter;
     uint8_t _yCenter;

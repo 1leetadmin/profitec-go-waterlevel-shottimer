@@ -120,6 +120,28 @@ namespace Display {
      * Updates a single pixel at position (x, y) with the given color
      */
     void setPixel(uint16_t x, uint16_t y, uint16_t color);
+
+    /**
+     * Sets the drawing rotation in degrees (0, 90, 180, 270; other values are
+     * rounded down to a multiple of 90). Already drawn pixels are not moved,
+     * so clear and redraw after changing it.
+     */
+    void setRotation(uint16_t degrees);
+
+    /**
+     * Inverts all colours on screen at once (true) or back to normal (false).
+     * Used to flash the screen for the shot alert; nothing is redrawn.
+     */
+    void setInverted(bool inverted);
+    uint16_t getRotation();
+
+    /**
+     * Draws a full-screen 240x240 picture stored as 4-bit grey (two pixels
+     * per byte, high nibble first), honouring the current rotation.
+     * Grey 0 is black, grey 15 is fg; the shades in between are blended.
+     * Sent row by row, so it appears in one go instead of pixel by pixel.
+     */
+    void drawGray4(const uint8_t* data, uint16_t fg);
 }
 
 /**

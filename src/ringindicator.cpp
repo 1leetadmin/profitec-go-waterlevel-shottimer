@@ -35,6 +35,12 @@ void RingIndicator::setOffset(float radOffset) {
     _radOffset = radOffset;
 }
 
+void RingIndicator::setWidth(uint8_t width) {
+    if(width == _width) return;
+    hide();
+    _width = width;
+}
+
 void RingIndicator::drawRing(uint16_t color, uint8_t width) {
     Graphics::drawRoundedArc(_xCenter, _yCenter, _radius, 
         _radMin+_radOffset, _radOffset+_radValue, width, color);
