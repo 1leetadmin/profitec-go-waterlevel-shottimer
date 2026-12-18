@@ -1,0 +1,40 @@
+name: Build firmware
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build
+        run: pio run -e pico
+
+      - name: Rename UF2
+        run: cp .pio/build/pico/firmware.uf2 e61-shottimer-${GITHUB_SHA::7}.uf2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e61-shottimer-uf2
+          path: e61-shottimer-*.uf2
+          if-no-files-found: error
