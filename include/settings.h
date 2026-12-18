@@ -93,6 +93,14 @@ namespace Settings {
      * Prints the active settings to the serial port.
      */
     void print();
+
+    /**
+     * Boot logo splash on/off. Kept in its own bytes after the settings
+     * block, so it needs no settings version change and survives "defaults".
+     * Saved straight away.
+     */
+    bool splashEnabled();
+    void setSplash(bool on);
 }
 
 #endif

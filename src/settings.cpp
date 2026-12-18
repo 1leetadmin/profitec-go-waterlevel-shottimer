@@ -10,6 +10,10 @@ namespace {
     constexpr uint32_t SETTINGS_MAGIC = 0x53313645;  // "E61S"
     constexpr uint8_t SETTINGS_VERSION = 4;
     constexpr size_t EEPROM_SIZE = 256;
+    // Splash flag lives at the end of the EEPROM area, away from the
+    // settings block: a marker byte plus the value (no marker = on)
+    constexpr int SPLASH_ADDR = EEPROM_SIZE - 2;
+    constexpr uint8_t SPLASH_MARK = 0x5A;
 
     struct Payload {
         ShotSettings shot;
@@ -255,6 +259,7 @@ void print() {
     Serial.printf("theme  %u   (%s)\r\n", current.theme, Themes::get(current.theme).name);
     if(current.alertSec) Serial.printf("alert  %u   (screen flashes from this second)\r\n", current.alertSec);
     else Serial.print("alert  0   (shot alert off)\r\n");
+    Serial.printf("splash %s   (logo at power-up)\r\n", splashEnabled() ? "on" : "off");
     if(display.autoMode) {
         Serial.printf("rotate auto%c   (auto-orient; calibrated: %s, ref %u deg at %.0f deg)\r\n",
             display.autoMode == 1 ? 'a' : 'b', display.refValid ? "yes" : "no",
@@ -262,6 +267,20 @@ void print() {
     } else {
         Serial.printf("rotate %u   (display rotation, deg)\r\n", display.rotation);
     }
+}
+
+bool splashEnabled() {
+    static_assert(sizeof(StoredSettings) <= (size_t)SPLASH_ADDR, "settings would overwrite the splash flag");
+    ensureEeprom();
+    if(EEPROM.read(SPLASH_ADDR) != SPLASH_MARK) return true;
+    return EEPROM.read(SPLASH_ADDR + 1) != 0;
+}
+
+void setSplash(bool on) {
+    ensureEeprom();
+    EEPROM.write(SPLASH_ADDR, SPLASH_MARK);
+    EEPROM.write(SPLASH_ADDR + 1, on ? 1 : 0);
+    EEPROM.commit();
 }
 
 }

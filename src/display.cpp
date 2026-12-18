@@ -413,6 +413,38 @@ namespace Display {
         sendData16Bit(color);
     };
 
+    void drawGray4(const uint8_t* data, uint16_t fg) {
+        // 16 shades from black to fg, already byte-swapped for the panel
+        uint16_t pal[16];
+        uint8_t r = (fg >> 11) & 0x1F, g = (fg >> 5) & 0x3F, b = fg & 0x1F;
+        for(int i = 0; i < 16; i++) {
+            uint16_t c = (uint16_t)(((r * i / 15) << 11) | ((g * i / 15) << 5) | (b * i / 15));
+            pal[i] = (uint16_t)((c << 8) | (c >> 8));
+        }
+        auto gray = [data](int x, int y) -> uint8_t {
+            uint32_t i = (uint32_t)y * LCD_WIDTH + x;
+            uint8_t v = data[i >> 1];
+            return (i & 1) ? (v & 0x0F) : (v >> 4);
+        };
+        uint16_t row[LCD_WIDTH];
+        setWindow(0, 0, LCD_WIDTH - 1, LCD_HEIGHT - 1);
+        for(int py = 0; py < LCD_HEIGHT; py++) {
+            for(int px = 0; px < LCD_WIDTH; px++) {
+                // Inverse of the mapping in setPixel: which picture pixel
+                // lands on panel pixel (px, py)
+                int x, y;
+                switch(rotation) {
+                    case 90:  x = LCD_HEIGHT - 1 - py; y = px; break;
+                    case 180: x = LCD_WIDTH - 1 - px; y = LCD_HEIGHT - 1 - py; break;
+                    case 270: x = py; y = LCD_WIDTH - 1 - px; break;
+                    default:  x = px; y = py; break;
+                }
+                row[px] = pal[gray(x, y)];
+            }
+            sendData((uint8_t*)row, sizeof(row));
+        }
+    }
+
     void setInverted(bool inverted) {
         // This IPS panel runs with display inversion ON (0x21) as its normal
         // state (see initReg), so "inverted" means switching it off (0x20)
