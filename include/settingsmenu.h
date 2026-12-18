@@ -8,6 +8,9 @@
  *   hold BOOT  -> next setting; after the last one, save and exit
  *   no press for SETTINGS_MENU_TIMEOUT_MS -> exit without saving
  *
+ * Pages: threshold, start delay, stop delay, green until, orange until,
+ * ring full at, theme.
+ *
  * The threshold page shows the live vibration level so the threshold can be
  * set with the pump running (green = above threshold).
  */

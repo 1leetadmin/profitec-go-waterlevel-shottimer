@@ -8,7 +8,7 @@
 #include <display.h>
 
 Counter::Counter() :
-    _xCenter(COUNTER_CENTER_X), _yCenter(COUNTER_CENTER_Y), _nDigits(0) {
+    _xCenter(COUNTER_CENTER_X), _yCenter(COUNTER_CENTER_Y), _nDigits(0), _color(COUNTER_COLOR) {
     
     // Get index of first glyph
     uint8_t fontGlyphOffset = (uint8_t)(Roboto_Light50pt7b.first);
@@ -16,7 +16,7 @@ Counter::Counter() :
     // Iterate through possible digits to:
     // 1. create a glyph index lookup table
     // 2. find maximum digit width and height
-    uint8_t max_height, max_width, curr_height, curr_width = 0;
+    uint8_t max_height = 0, max_width = 0, curr_height = 0, curr_width = 0;
 
     for(int i=0; i<10; i++) {
 
@@ -95,12 +95,13 @@ void Counter::update(uint8_t value, uint16_t color) {
     // Get number of new digits and store new digits into buffer
     uint8_t nDigits_new = getDigits(value, _digitsNew);
 
-    // Check if the number of digits changed
-    if(nDigits_new != _nDigits) {
+    // Check if the number of digits or the colour changed
+    if(nDigits_new != _nDigits || color != _color) {
         // Complete counter update required
         hide();
 
         _nDigits = nDigits_new;
+        _color = color;
 
         for(int i=0; i<_nDigits; i++) {
             _digits[i] = _digitsNew[i];
@@ -114,7 +115,7 @@ void Counter::update(uint8_t value, uint16_t color) {
                 drawDigit(i, BLACK);
                 // Show new digit
                 _digits[i] = _digitsNew[i];
-                drawDigit(i, WHITE);
+                drawDigit(i, _color);
             }
         }
     }

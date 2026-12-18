@@ -48,6 +48,11 @@ public:
     void setOffset(float radOffset);
 
     /**
+     * Set the ring thickness in pixels. Hides the ring first.
+     */
+    void setWidth(uint8_t width);
+
+    /**
      * Display a percentage value with the ring indicator.
      * The arc is drawn from _radMin to _radValue, 
      * where _radValue is:

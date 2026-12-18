@@ -5,6 +5,7 @@
 #include <textlabel.h>
 #include <display.h>
 #include <config.h>
+#include <themes.h>
 #include <Arduino.h>
 #include <stdio.h>
 
@@ -15,6 +16,15 @@ namespace {
     const uint16_t START_STEPS[] = {0, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000};
     const uint16_t STOP_STEPS[] = {250, 500, 750, 1000, 1500, 2000, 3000, 4000, 5000};
 
+    // Zone limits step by one second inside these windows and wrap around
+    const uint8_t GREEN_MIN = 10, GREEN_MAX = 30;
+    const uint8_t ORANGE_MIN = 15, ORANGE_MAX = 35;
+    const uint8_t TARGET_MIN = 20, TARGET_MAX = 45;
+
+    uint8_t stepSeconds(uint8_t v, uint8_t lo, uint8_t hi) {
+        return (v < lo || v >= hi) ? lo : v + 1;
+    }
+
     template<typename T, size_t N>
     T nextStep(const T (&steps)[N], T current) {
         for(size_t i = 0; i < N; i++) {
@@ -24,7 +34,7 @@ namespace {
         return steps[0];
     }
 
-    enum Page { PAGE_THRESH = 0, PAGE_START, PAGE_STOP, PAGE_COUNT };
+    enum Page { PAGE_THRESH = 0, PAGE_START, PAGE_STOP, PAGE_GREEN, PAGE_ORANGE, PAGE_TARGET, PAGE_THEME, PAGE_COUNT };
     enum Press { PRESS_NONE, PRESS_SHORT, PRESS_LONG };
 
     TextLabel pageLabel(120, 62);
@@ -65,6 +75,22 @@ namespace {
                 titleLabel.show("Stop delay", CYAN);
                 snprintf(buf, sizeof(buf), "%.2f s", Settings::current.stopDelayMs / 1000.0f);
                 break;
+            case PAGE_GREEN:
+                titleLabel.show("Green until", GREEN);
+                snprintf(buf, sizeof(buf), "%u s", Settings::current.greenEndSec);
+                break;
+            case PAGE_ORANGE:
+                titleLabel.show("Orange until", 0xFD20);
+                snprintf(buf, sizeof(buf), "%u s", Settings::current.orangeEndSec);
+                break;
+            case PAGE_TARGET:
+                titleLabel.show("Ring full at", RED);
+                snprintf(buf, sizeof(buf), "%u s", Settings::current.targetSec);
+                break;
+            case PAGE_THEME:
+                titleLabel.show("Theme", CYAN);
+                snprintf(buf, sizeof(buf), "%s", Themes::active().name);
+                break;
             default:
                 break;
         }
@@ -81,6 +107,25 @@ namespace {
                 break;
             case PAGE_STOP:
                 Settings::current.stopDelayMs = nextStep(STOP_STEPS, Settings::current.stopDelayMs);
+                break;
+            case PAGE_GREEN:
+                Settings::current.greenEndSec = stepSeconds(Settings::current.greenEndSec, GREEN_MIN, GREEN_MAX);
+                // Push later zones out of the way so the order stays valid
+                if(Settings::current.orangeEndSec <= Settings::current.greenEndSec)
+                    Settings::current.orangeEndSec = Settings::current.greenEndSec + 1;
+                if(Settings::current.targetSec < Settings::current.orangeEndSec)
+                    Settings::current.targetSec = Settings::current.orangeEndSec;
+                break;
+            case PAGE_ORANGE:
+                Settings::current.orangeEndSec = stepSeconds(Settings::current.orangeEndSec, ORANGE_MIN, ORANGE_MAX);
+                if(Settings::current.targetSec < Settings::current.orangeEndSec)
+                    Settings::current.targetSec = Settings::current.orangeEndSec;
+                break;
+            case PAGE_TARGET:
+                Settings::current.targetSec = stepSeconds(Settings::current.targetSec, TARGET_MIN, TARGET_MAX);
+                break;
+            case PAGE_THEME:
+                Settings::current.theme = (Settings::current.theme + 1) % Themes::COUNT;
                 break;
             default:
                 break;

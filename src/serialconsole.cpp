@@ -1,6 +1,7 @@
 #include <serialconsole.h>
 #include <settings.h>
 #include <vibration.h>
+#include <themes.h>
 #include <Arduino.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,10 @@ namespace {
             "  thresh <m/s2>   vibration threshold, e.g. thresh 0.5\r\n"
             "  start <ms>      start debounce, e.g. start 2000\r\n"
             "  stop <ms>       stop delay, e.g. stop 1000\r\n"
+            "  green <s>       green until this second, e.g. green 20\r\n"
+            "  orange <s>      orange until this second (red after), e.g. orange 25\r\n"
+            "  target <s>      ring is full at this second, e.g. target 30\r\n"
+            "  theme <n>       UI theme 0-4 (Classic Zones Digits Night Mono)\r\n"
             "  save            store settings in flash\r\n"
             "  defaults        load defaults (use save to keep them)\r\n"
             "  monitor         toggle live vibration readout for tuning\r\n");
@@ -44,6 +49,16 @@ namespace {
         } else if(strcmp(cmd, "stop") == 0 && arg && *arg) {
             long v = strtol(arg, nullptr, 10);
             Settings::current.stopDelayMs = v < 0 ? 0 : (v > 65535 ? 65535 : v);
+            Settings::clamp();
+            Settings::print();
+        } else if((strcmp(cmd, "green") == 0 || strcmp(cmd, "orange") == 0
+                   || strcmp(cmd, "target") == 0 || strcmp(cmd, "theme") == 0) && arg && *arg) {
+            long v = strtol(arg, nullptr, 10);
+            uint8_t b = v < 0 ? 0 : (v > 255 ? 255 : v);
+            if(cmd[0] == 'g') Settings::current.greenEndSec = b;
+            else if(cmd[0] == 'o') Settings::current.orangeEndSec = b;
+            else if(cmd[0] == 't' && cmd[1] == 'a') Settings::current.targetSec = b;
+            else Settings::current.theme = b;
             Settings::clamp();
             Settings::print();
         } else if(strcmp(cmd, "save") == 0) {

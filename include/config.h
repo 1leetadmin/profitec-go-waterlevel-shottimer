@@ -71,9 +71,20 @@
 #define TIMER_INCREMENT_MS 975
 // The start debounce and stop delay are configured under
 // "Shot detection defaults" above.
-// Target shot time in seconds. The progress ring will fill from 0 to 100%
-// as the timer approaches this value
-#define TARGET_TIME_SEC 27
+// Shot colour zones (defaults; change on the device or over serial).
+// Green from 0s until DEFAULT_GREEN_END_SEC, orange until
+// DEFAULT_ORANGE_END_SEC, red after that. The ring is full at
+// DEFAULT_TARGET_SEC.
+#define DEFAULT_GREEN_END_SEC 20
+#define DEFAULT_ORANGE_END_SEC 25
+#define DEFAULT_TARGET_SEC 30
+// Theme shown after a fresh flash (0 = Classic, see src/themes.cpp)
+#define DEFAULT_THEME 0
+// How long the theme name is shown after switching themes (ms)
+#define THEME_PREVIEW_MS 2500
+// How long the final shot time stays on screen after the pump stops (ms).
+// A BOOT press or the next shot clears it earlier.
+#define SHOT_RESULT_HOLD_MS 15000
 
 
 // *******************************
@@ -99,10 +110,7 @@
 #define RING_COLOR_OK CYAN
 // Color of ring-indicator if fill level percentage <= LEVEL_BAD_PERC
 #define RING_COLOR_BAD BRRED
-// Color of ring-indicator when showing timer progress (before reaching target)
-#define RING_COLOR_TIMER MAGENTA
-// Color of ring-indicator when timer reaches 100% (target time reached)
-#define RING_COLOR_TIMER_COMPLETE GREEN
+// Timer colours come from the active theme (src/themes.cpp)
 
 // *******************************
 //    StatusIndicator settings

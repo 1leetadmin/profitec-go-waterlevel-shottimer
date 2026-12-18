@@ -17,6 +17,8 @@
 #include <vibration.h>
 #include <serialconsole.h>
 #include <settingsmenu.h>
+#include <themes.h>
+#include <textlabel.h>
 
 // UI elements
 Counter counter;
@@ -24,6 +26,7 @@ Interpolator interpolator;
 RingIndicator ring;
 StatusIndicator status;
 GreetingDisplay greeting;
+TextLabel themeLabel(120, 72);
 
 // Initial ring indicator color
 uint16_t currRingColor = RING_COLOR_OK;
@@ -35,19 +38,94 @@ bool isAwake, isVibrating, isVibratingPrev = false;
 long tLastVibration = 0;
 long tVibrationOnset = 0;
 long loopStart, loopEnd = 0;
+// Zone tick marks currently on screen
+bool ticksShown = false;
+// Theme preview after a short BOOT press
+bool previewActive = false;
+unsigned long tPreviewEnd = 0;
+
+// Ring range used while timing (gap at the bottom for the "s")
+const float TIMER_RAD_MIN = 0.2*PI;
+const float TIMER_RAD_MAX = 1.8*PI;
+// Zone tick marks sit just outside the ring
+const uint8_t TICK_RADIUS = RING_RADIUS + 14;
+const uint8_t TICK_DOT_RADIUS = 3;
+
+/**
+ * Draws (or erases, with erase=true) the dots outside the ring that mark
+ * where the orange and red zones start and where the ring is full.
+ */
+void drawZoneTicks(bool erase) {
+  const Theme& theme = Themes::active();
+  const uint8_t marks[] = { Settings::current.greenEndSec,
+                            Settings::current.orangeEndSec,
+                            Settings::current.targetSec };
+  for(uint8_t i = 0; i < 3; i++) {
+    float frac = (float)marks[i] / Settings::current.targetSec;
+    if(frac > 1.0f) frac = 1.0f;
+    float rad = TIMER_RAD_MIN + frac * (TIMER_RAD_MAX - TIMER_RAD_MIN);
+    uint8_t x = RING_CENTER_X + sinf(rad) * TICK_RADIUS;
+    uint8_t y = RING_CENTER_Y + cosf(rad) * TICK_RADIUS;
+    uint16_t color = erase ? BLACK : theme.zoneColor[i < 2 ? i + 1 : 2];
+    Graphics::drawFullCircle(x, y, TICK_DOT_RADIUS + (erase ? 1 : 0), color);
+  }
+  ticksShown = !erase;
+}
+
+/**
+ * Removes everything from the screen.
+ */
+void hideAll() {
+  if(ticksShown) drawZoneTicks(true);
+  themeLabel.hide();
+  counter.hide();
+  status.hide();
+  ring.hide();
+  greeting.hide();
+  previewActive = false;
+}
+
+/**
+ * Fades the backlight up to the active theme's brightness.
+ */
+void fadeIn() {
+  uint8_t target = Themes::active().brightness;
+  for(int i = 0; i <= target; i++) {
+    Display::setBrightness(i);
+    sleep_ms(DIM_STEP_DELAY_MS);
+  }
+}
+
+/**
+ * Prepares the ring for timer mode with the active theme.
+ */
+void setupTimerRing() {
+  const Theme& theme = Themes::active();
+  ring.setLimits(TIMER_RAD_MIN, TIMER_RAD_MAX);
+  ring.setOffset(0);
+  ring.setWidth(theme.ringWidth);
+  if(theme.showTicks) drawZoneTicks(false);
+}
 
 /**
  * Shows the timer value and its progress on the ring.
  */
-void showTimer(long tPassed) {
-  float timerSeconds = ((float)tPassed) / TIMER_INCREMENT_MS;
+void showSeconds(float timerSeconds) {
+  if(timerSeconds < 0) timerSeconds = 0;
   if(timerSeconds > 255) timerSeconds = 255;
-  float timerProgress = (timerSeconds / TARGET_TIME_SEC) * 100.0;
+  const Theme& theme = Themes::active();
+  // Colour follows the whole second shown, so it changes together with the
+  // number: green 0-19, orange 20-24, red from 25 (with default limits)
+  uint8_t second = (uint8_t)timerSeconds;
+  uint16_t zoneColor = theme.zoneColor[Themes::zoneFor(second)];
+  float timerProgress = (timerSeconds / Settings::current.targetSec) * 100.0;
   if(timerProgress > 100.0) timerProgress = 100.0;
-  // Ring turns green once the target time is reached
-  uint16_t timerColor = (timerProgress >= 100.0) ? RING_COLOR_TIMER_COMPLETE : RING_COLOR_TIMER;
-  counter.update(timerSeconds, COUNTER_COLOR);
-  ring.updatePrec(timerProgress, timerColor);
+  counter.update(second, theme.colorDigits ? zoneColor : theme.digitColor);
+  if(theme.showRing) ring.updatePrec(timerProgress, zoneColor);
+}
+
+void showTimer(long tPassed) {
+  showSeconds(((float)tPassed) / TIMER_INCREMENT_MS);
 }
 
 
@@ -75,12 +153,11 @@ bool confirmShotStart(long tOnset) {
  * Also shows timer progress on the ring indicator.
  */
 void timerRoutine(long tStart) {
-  // Hide greeting if shown
-  greeting.hide();
+  // Clear the idle screen / theme preview
+  hideAll();
 
-  // Setup ring for timer mode - leave gap at bottom for "s" indicator
-  ring.setLimits(0.2*PI, 1.8*PI);
-  ring.setOffset(0);
+  // Setup ring (and zone marks) for timer mode - gap at bottom for "s"
+  setupTimerRing();
 
   // Show timer UI
   status.showStatus(StatusIndicatorState::TIMER, STATUS_COLOR);
@@ -106,6 +183,39 @@ void timerRoutine(long tStart) {
   // Final shot time: up to the last detected vibration, so the stop delay
   // is not counted as part of the shot
   showTimer(tLastVibration - tStart);
+
+  // Keep the final time on screen for a while. A button press or a new
+  // shot ends the hold early.
+  unsigned long tHold = millis();
+  while(millis() - tHold < SHOT_RESULT_HOLD_MS) {
+    SerialConsole::poll();
+    if(SettingsMenu::buttonPressed()) {
+      // Dismiss: swallow this press so it does not also switch the theme
+      while(SettingsMenu::buttonPressed()) sleep_ms(10);
+      break;
+    }
+    if(Vibration::check()) break;
+    sleep_ms(20);
+  }
+  if(ticksShown) drawZoneTicks(true);
+}
+
+/**
+ * Shows the active theme's name with a sample shot (orange zone) so the
+ * look can be judged. The idle screen comes back after THEME_PREVIEW_MS.
+ */
+void showThemePreview() {
+  hideAll();
+  const Theme& theme = Themes::active();
+  Display::setBrightness(theme.brightness);
+  setupTimerRing();
+  status.showStatus(StatusIndicatorState::TIMER, STATUS_COLOR);
+  // Sample time halfway through the orange zone
+  float sample = (Settings::current.greenEndSec + Settings::current.orangeEndSec) / 2.0f;
+  showSeconds(sample);
+  themeLabel.show(theme.name, theme.digitColor);
+  previewActive = true;
+  tPreviewEnd = millis() + THEME_PREVIEW_MS;
 }
 
 /**
@@ -117,7 +227,10 @@ void levelRoutine(float transitionTime) {
   // Only try to read sensor if it's enabled
   if(ENABLE_WATER_SENSOR) {
     // Reset ring limits for water level display (make space for status at bottom)
+    if(ticksShown) drawZoneTicks(true);
+    themeLabel.hide();
     ring.setLimits(0.2*PI, 1.8*PI);
+    ring.setWidth(RING_WIDTH);
     // Reset offset to 0 for water level display (no rotation)
     ring.setOffset(0);
     
@@ -146,10 +259,7 @@ void levelRoutine(float transitionTime) {
     }
 
     // Gradually wakeup display
-    for(int i=0; i < 100; i++) {
-      Display::setBrightness(i);
-      sleep_ms(DIM_STEP_DELAY_MS);
-    }
+    fadeIn();
 
     if(targetPerc > -1) {
       // Transition
@@ -165,16 +275,11 @@ void levelRoutine(float transitionTime) {
       }
     }
   } else {
-    status.hide();
-    counter.hide();
-    ring.hide();  // Hide ring completely when no sensor
-    greeting.showRandom(COUNTER_COLOR);
+    hideAll();  // Hide ring completely when no sensor
+    greeting.showRandom(Themes::active().digitColor);
     
     // Gradually wakeup display
-    for(int i=0; i < 100; i++) {
-      Display::setBrightness(i);
-      sleep_ms(DIM_STEP_DELAY_MS);
-    }
+    fadeIn();
   }
 }
 
@@ -196,16 +301,13 @@ void systemWake() {
  */
 void systemSleep() {
   // Gradually dim display
-  for(int i=99; i > -1; i--) {
+  for(int i=Themes::active().brightness; i > -1; i--) {
     Display::setBrightness(i);
     sleep_ms(DIM_STEP_DELAY_MS);
   }
 
   // Hide UI elements
-  counter.hide();
-  status.hide();
-  ring.hide();
-  greeting.hide();
+  hideAll();
 
   // Wipe display
   Display::clear(BLACK);
@@ -225,23 +327,30 @@ void handleButton() {
   }
 
   if(millis() - t0 < SETTINGS_HOLD_MS) {
-    // Short press
+    // Short press: wakes the screen, or switches to the next theme if the
+    // screen is already on
     tLastVibration = millis();
-    if(!isAwake) systemWake();
+    if(!isAwake) {
+      systemWake();
+    } else {
+      Settings::current.theme = (Settings::current.theme + 1) % Themes::COUNT;
+      Settings::save();
+      showThemePreview();
+    }
+    // Wait for release so one press is one step
+    while(SettingsMenu::buttonPressed()) sleep_ms(10);
     return;
   }
 
   // Long hold: open settings menu
-  counter.hide();
-  status.hide();
-  ring.hide();
-  greeting.hide();
+  hideAll();
   Display::clear(BLACK);
   Display::setBrightness(99);
   // Wait for release so the hold is not taken as the first menu press
   while(SettingsMenu::buttonPressed()) sleep_ms(10);
 
   SettingsMenu::run();
+  Display::setBrightness(Themes::active().brightness);
 
   // Back to the normal screen
   isAwake = false;
@@ -283,6 +392,12 @@ void loop() {
     if(SettingsMenu::buttonPressed()) {
       handleButton();
       return;
+    }
+
+    // Theme preview over: back to the idle screen
+    if(previewActive && (long)(millis() - tPreviewEnd) > 0) {
+      hideAll();
+      levelRoutine(TRANSITION_TIME_SHORT_MS);
     }
 
     isVibrating = Vibration::check();

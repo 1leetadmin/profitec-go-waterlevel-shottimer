@@ -17,6 +17,14 @@ struct ShotSettings {
     // How long (ms) the vibration has to be gone before the shot is
     // considered finished. Bridges short dips in the pump signal.
     uint16_t stopDelayMs;
+    // Shot colour zones (whole seconds): green until greenEndSec,
+    // orange until orangeEndSec, red after that. The ring is full at
+    // targetSec.
+    uint8_t greenEndSec;
+    uint8_t orangeEndSec;
+    uint8_t targetSec;
+    // Index of the active UI theme (see themes.h)
+    uint8_t theme;
 };
 
 namespace Settings {
@@ -27,6 +35,8 @@ namespace Settings {
     constexpr uint16_t START_DEBOUNCE_MAX_MS = 10000;
     constexpr uint16_t STOP_DELAY_MIN_MS = 200;
     constexpr uint16_t STOP_DELAY_MAX_MS = 10000;
+    constexpr uint8_t ZONE_MIN_SEC = 5;
+    constexpr uint8_t ZONE_MAX_SEC = 60;
 
     // Active settings
     extern ShotSettings current;

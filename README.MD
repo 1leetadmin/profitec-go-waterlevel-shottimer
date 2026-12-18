@@ -65,7 +65,7 @@ Three shot detection settings can be changed without reflashing, and are saved t
 - If nothing is pressed for 30 seconds the menu closes without saving ("Cancelled").
 - The threshold page shows the live vibration level (`now 0.xx`) in green when it is above the threshold. Pull a blank shot and pick a threshold well below the green reading while the pump runs, and above the grey reading at idle.
 
-A short tap on BOOT outside the menu wakes the display.
+A short tap on BOOT outside the menu wakes the display; if the display is already on it switches to the next theme.
 
 **Over USB serial** (any serial monitor, e.g. `pio device monitor`): type `help`. Commands: `show`, `thresh 0.6`, `start 1500`, `stop 1000`, `save`, `defaults`, `monitor` (prints every vibration measurement while you run the pump). Values set over serial apply right away but are only kept after `save`.
 
@@ -97,11 +97,28 @@ You can configure the system to work with or without a water level sensor:
 
 The shot-timer function can be independently controlled with **ENABLE_TIMER**. Set it to false if you don't want the timer feature.
 
-### Timer Progress Bar
-The system includes a visual timer progress bar that fills as you approach your target shot time. Configure **TARGET_TIME_SEC** (default: 27 seconds) to set your preferred shot duration. The progress ring will:
-- Fill gradually as the timer counts up
-- Change from magenta to green when target time is reached
-- Provide visual feedback without looking at the numbers
+### Timer colour zones and themes
+While a shot runs, the ring and/or digits change colour by elapsed time:
+- **green** from 0 s until *green until* (default 20 s)
+- **orange** until *orange until* (default 25 s)
+- **red** after that. The ring is full at *ring full at* (default 30 s).
+
+All three limits are pages in the BOOT settings menu and serial commands
+(`green`, `orange`, `target`), and are saved to flash.
+
+Themes (short tap on BOOT while the screen is on cycles to the next one and
+shows a sample; the choice is saved):
+
+|#|Name|Look|
+|---|---|---|
+|0|Classic|Thick ring in zone colour, white digits|
+|1|Zones|Thick ring, coloured digits, dots outside the ring mark where orange/red start and where the ring is full|
+|2|Digits|No ring, just big coloured digits|
+|3|Night|Thin ring, dim amber/red palette, backlight at 25%|
+|4|Mono|Thin white ring and digits, zone dots only|
+
+After the pump stops, the final time stays on screen for 15 s
+(`SHOT_RESULT_HOLD_MS`); a tap on BOOT or the next shot clears it.
 
 ## Bill of materials (BoM)
 
