@@ -28,8 +28,37 @@
 #define IMU_N_SAMPLES 10
 // Delay between two consecutive reads
 #define IMU_READ_DELAY_MS 10
-// Minimum required standard deviation among samples to detect a vibration
-#define WAKE_THRESH 0.5
+
+// *******************************
+//  Shot detection defaults
+// *******************************
+// These are only the defaults. All three can be changed on the device
+// (hold BOOT for 2s) or over USB serial (type "help") and are saved to flash.
+//
+// Minimum standard deviation of acceleration (m/s^2) on any axis that counts
+// as "pump is running". Vibratory pumps (ULKA/CEME) on E61 machines such as
+// the Rocket Appartamento or VBM Domobar typically read well above this while
+// pumping and well below it at idle. Raise it if the timer starts from the
+// boiler autofill or from bumps; lower it if a shot is not detected.
+#define DEFAULT_VIB_THRESH 0.5
+// How long the vibration has to last before the timer starts (ms).
+// Filters out short bumps such as locking in or removing the portafilter.
+// The shot time is still counted from the first detected vibration.
+#define DEFAULT_START_DEBOUNCE_MS 2000
+// How long the vibration has to be gone before the shot is over (ms).
+// Bridges short dips in the measured vibration. The final time shown is
+// the time of the last detected vibration, so this does not add to the shot.
+#define DEFAULT_STOP_DELAY_MS 1000
+
+// *******************************
+//     Settings menu (BOOT button)
+// *******************************
+// Hold BOOT this long to open the settings menu
+#define SETTINGS_HOLD_MS 2000
+// Inside the menu: a press at least this long goes to the next setting
+#define SETTINGS_LONG_PRESS_MS 700
+// Menu closes without saving after this long without a button press
+#define SETTINGS_MENU_TIMEOUT_MS 30000
 
 // *******************************
 //         Timer settings
@@ -40,11 +69,8 @@
 // For a precise shot time measurement, 1000ms should be used for a full second
 // My Profitec GO seems to count a bit faster than 1000ms
 #define TIMER_INCREMENT_MS 975
-// The timer is started when the system is awake and a vibration is detected
-// The trigger delay defines how many milliseconds the system has to vibrate
-// while being awake until the timer is activated. This prevents the timer
-// from starting when e.g. the portafilter is removed/inserted
-#define TIMER_TRIGGER_DELAY_MS 2000
+// The start debounce and stop delay are configured under
+// "Shot detection defaults" above.
 // Target shot time in seconds. The progress ring will fill from 0 to 100%
 // as the timer approaches this value
 #define TARGET_TIME_SEC 27

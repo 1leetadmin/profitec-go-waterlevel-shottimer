@@ -13,6 +13,10 @@
 #include <statusindicator.h>
 #include <greetingdisplay.h>
 #include <config.h>
+#include <settings.h>
+#include <vibration.h>
+#include <serialconsole.h>
+#include <settingsmenu.h>
 
 // UI elements
 Counter counter;
@@ -29,118 +33,79 @@ float currPerc, targetPerc = 0;
 bool isAwake, isVibrating, isVibratingPrev = false;
 // Timing
 long tLastVibration = 0;
+long tVibrationOnset = 0;
 long loopStart, loopEnd = 0;
-// Vibration logging
-float acc_xyz[IMU_N_SAMPLES][3], acc_mean_xyz[3], acc_std_xyz[3];
-
 
 /**
- * Checks for vibrations by reading samples from the accelerometer, 
- * calculating the standard deviation of these samples and comparing it
- * to a threshold. 
+ * Shows the timer value and its progress on the ring.
  */
-bool checkVibration() {
-  // Read Sensor IMU_N_SAMPLES times
-  for(int i=0; i<IMU_N_SAMPLES; i++) {
-    // Get current XYZ accelerations
-    QMI8658_read_acc_xyz(acc_xyz[i]);
-    // Wait for a short time before reading next sample
-    sleep_ms(IMU_READ_DELAY_MS);
-  }
-
-  // Calculate mean for each axis
-  for(int i=0; i<3; i++) {
-    acc_mean_xyz[i] = 0;
-    for(int j=0; j<IMU_N_SAMPLES; j++) {
-      acc_mean_xyz[i] += acc_xyz[j][i];
-    }
-    acc_mean_xyz[i] /= IMU_N_SAMPLES;
-  }
-
-  // Calculate std for each axis
-  for(int i=0; i<3; i++) {
-    acc_std_xyz[i] = 0;
-    for(int j=0; j<IMU_N_SAMPLES; j++) {
-      acc_std_xyz[i] += pow(acc_xyz[j][i] - acc_mean_xyz[i], 2);
-    }
-    acc_std_xyz[i] = sqrtf(acc_std_xyz[i] / IMU_N_SAMPLES);
-
-    // Check if threshold is exceeded
-    if(acc_std_xyz[i] > WAKE_THRESH) {
-      return true;
-    }
-  }
-
-  return false;
+void showTimer(long tPassed) {
+  float timerSeconds = ((float)tPassed) / TIMER_INCREMENT_MS;
+  if(timerSeconds > 255) timerSeconds = 255;
+  float timerProgress = (timerSeconds / TARGET_TIME_SEC) * 100.0;
+  if(timerProgress > 100.0) timerProgress = 100.0;
+  // Ring turns green once the target time is reached
+  uint16_t timerColor = (timerProgress >= 100.0) ? RING_COLOR_TIMER_COMPLETE : RING_COLOR_TIMER;
+  counter.update(timerSeconds, COUNTER_COLOR);
+  ring.updatePrec(timerProgress, timerColor);
 }
 
 
 /**
- * Routine that shows and increases a timer each second if a continuous
- * vibration is detected. Finishes once the vibration stops for a second.
+ * Called once a vibration has been detected while awake. Keeps sampling
+ * until the vibration has lasted for the start debounce time.
+ * Returns false if the vibration stops for longer than the stop delay first
+ * (e.g. a bump from the portafilter), true if it should be timed as a shot.
+ */
+bool confirmShotStart(long tOnset) {
+  while((long)(millis() - tOnset) < (long)Settings::current.startDebounceMs) {
+    if(Vibration::check()) {
+      tLastVibration = millis();
+    } else if((long)(millis() - tLastVibration) > (long)Settings::current.stopDelayMs) {
+      return false;
+    }
+  }
+  return true;
+}
+
+
+/**
+ * Routine that shows and increases a timer while the pump is vibrating.
+ * Finishes once no vibration was detected for the configured stop delay.
  * Also shows timer progress on the ring indicator.
  */
 void timerRoutine(long tStart) {
-  // Time passed since timer was started
-  long tPassed = millis() - tStart;
-  // Approximate time needed to check for vibration
-  long tVibeCheck = IMU_N_SAMPLES*IMU_READ_DELAY_MS;
-  
   // Hide greeting if shown
   greeting.hide();
-  
+
   // Setup ring for timer mode - leave gap at bottom for "s" indicator
   ring.setLimits(0.2*PI, 1.8*PI);
-  // No offset needed - keeps gap at bottom naturally
   ring.setOffset(0);
-  
-  // Calculate initial timer progress percentage
-  float timerSeconds = ((float)tPassed) / TIMER_INCREMENT_MS;
-  float timerProgress = (timerSeconds / TARGET_TIME_SEC) * 100.0;
-  if(timerProgress > 100.0) timerProgress = 100.0;
-  
-  // Choose color based on progress
-  uint16_t timerColor = (timerProgress >= 100.0) ? RING_COLOR_TIMER_COMPLETE : RING_COLOR_TIMER;
-  
+
   // Show timer UI
   status.showStatus(StatusIndicatorState::TIMER, STATUS_COLOR);
-  counter.update(timerSeconds, COUNTER_COLOR);
-  ring.updatePrec(timerProgress, timerColor);
-  
-  // Outer loop keeps the timer running, performing second-wise updates
-  while(true) {
-    bool isVibrating = false;
-    // Inner loop keeps checking if the machine is still vibrating while a full second hasn't passed
-    while(true) {
-      // Perform vibration check
-      isVibrating = checkVibration();
-      // Update last vibration time if applicable
-      if(isVibrating) tLastVibration = millis();
-      // Calculate remaining time to next full second
-      long tDiff = (millis() - tStart);
-      tDiff = (floor((float)tDiff/TIMER_INCREMENT_MS)+1)*TIMER_INCREMENT_MS - tDiff;
-      // Check if enough time for another vibecheck is left or a vibration was detected
-      if(isVibrating || tVibeCheck >= tDiff) {
-        // Wait remaining time to full second if applicable
-        if(tDiff > 0) sleep_ms(tDiff);
-        break;
-      }
-    }
-    // Break timer loop if no vibration was detected in the past second
-    if(!isVibrating) break;
+  long shownSecond = (millis() - tStart) / TIMER_INCREMENT_MS;
+  showTimer(millis() - tStart);
 
-    // Update timer
-    tPassed = millis() - tStart;
-    timerSeconds = ((float)tPassed) / TIMER_INCREMENT_MS;
-    timerProgress = (timerSeconds / TARGET_TIME_SEC) * 100.0;
-    if(timerProgress > 100.0) timerProgress = 100.0;
-    
-    // Choose color based on progress - changes to green when target reached
-    timerColor = (timerProgress >= 100.0) ? RING_COLOR_TIMER_COMPLETE : RING_COLOR_TIMER;
-    
-    counter.update(timerSeconds, COUNTER_COLOR);
-    ring.updatePrec(timerProgress, timerColor);
+  while(true) {
+    if(Vibration::check()) {
+      tLastVibration = millis();
+    } else if((long)(millis() - tLastVibration) > (long)Settings::current.stopDelayMs) {
+      break;
+    }
+
+    // Only redraw when the displayed second changes
+    long tPassed = millis() - tStart;
+    long second = tPassed / TIMER_INCREMENT_MS;
+    if(second != shownSecond) {
+      shownSecond = second;
+      showTimer(tPassed);
+    }
   }
+
+  // Final shot time: up to the last detected vibration, so the stop delay
+  // is not counted as part of the shot
+  showTimer(tLastVibration - tStart);
 }
 
 /**
@@ -249,9 +214,49 @@ void systemSleep() {
 }
 
 
+/**
+ * Handles a press of the BOOT button. Holding it for SETTINGS_HOLD_MS opens
+ * the settings menu, a shorter press just wakes the display.
+ */
+void handleButton() {
+  unsigned long t0 = millis();
+  while(SettingsMenu::buttonPressed() && millis() - t0 < SETTINGS_HOLD_MS) {
+    sleep_ms(10);
+  }
+
+  if(millis() - t0 < SETTINGS_HOLD_MS) {
+    // Short press
+    tLastVibration = millis();
+    if(!isAwake) systemWake();
+    return;
+  }
+
+  // Long hold: open settings menu
+  counter.hide();
+  status.hide();
+  ring.hide();
+  greeting.hide();
+  Display::clear(BLACK);
+  Display::setBrightness(99);
+  // Wait for release so the hold is not taken as the first menu press
+  while(SettingsMenu::buttonPressed()) sleep_ms(10);
+
+  SettingsMenu::run();
+
+  // Back to the normal screen
+  isAwake = false;
+  isVibratingPrev = false;
+  tLastVibration = millis();
+  systemWake();
+}
+
+
 void setup() {
 
     Serial.begin(9600);
+
+    // Load shot detection settings from flash (defaults from config.h if none)
+    Settings::load();
 
     // Initialize display
     Display::init();
@@ -273,23 +278,33 @@ void setup() {
 
 void loop() {
 
-    isVibrating = checkVibration();
-    if(isVibrating && !isVibratingPrev) tLastVibration = millis();
+    SerialConsole::poll();
+
+    if(SettingsMenu::buttonPressed()) {
+      handleButton();
+      return;
+    }
+
+    isVibrating = Vibration::check();
+    if(isVibrating) {
+      if(!isVibratingPrev) tVibrationOnset = millis();
+      tLastVibration = millis();
+    }
 
     if(!isAwake && isVibrating) {
       // System is sleeping and vibrating
       systemWake();
     } else if(isVibrating) {
-      // System is awake and vibrating
-      // Wait for timer trigger delay
-      sleep_ms(TIMER_TRIGGER_DELAY_MS);
-      // Start timer if enabled and still vibrating
-      if(ENABLE_TIMER && checkVibration()) {
-        timerRoutine(tLastVibration);
+      // System is awake and vibrating: start the timer once the vibration
+      // has lasted for the start debounce time
+      if(ENABLE_TIMER && confirmShotStart(tVibrationOnset)) {
+        timerRoutine(tVibrationOnset);
         // Vibration stopped, go back to show fill level
         levelRoutine(TRANSITION_TIME_SHORT_MS);
       }
-      
+      // Either the shot is over or it was just a bump: the next vibration
+      // starts a new onset
+      isVibrating = false;
     } else if(isAwake && ((millis() - tLastVibration) > SLEEP_TIMEOUT_MS)) {
       // Sleep due to timeout
       systemSleep();
