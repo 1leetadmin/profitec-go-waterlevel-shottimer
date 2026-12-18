@@ -38,3 +38,31 @@ jobs:
           name: e61-shottimer-uf2
           path: e61-shottimer-*.uf2
           if-no-files-found: error
+
+  release:
+    # Publish each build of the firmware branches as a GitHub Release, so the
+    # newest UF2 is always one click away at /releases/latest.
+    needs: build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/feat/themes-rotation' || github.ref == 'refs/heads/feat_add_mode' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: e61-shottimer-uf2
+
+      - name: Give the UF2 a fixed name
+        run: cp e61-shottimer-*.uf2 e61-shottimer.uf2
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: firmware-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Firmware build ${{ github.run_number }} (${{ github.ref_name }})
+          make_latest: true
+          body: |
+            Built from `${{ github.ref_name }}` at ${{ github.sha }}.
+            Download **e61-shottimer.uf2** below. To flash: hold BOOT, plug in USB,
+            then drag the file onto the RPI-RP2 drive.
+          files: e61-shottimer.uf2
