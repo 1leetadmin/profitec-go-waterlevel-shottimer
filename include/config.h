@@ -48,6 +48,10 @@
 // the Rocket Appartamento or VBM Domobar typically read well above this while
 // pumping and well below it at idle. Raise it if the timer starts from the
 // boiler autofill or from bumps; lower it if a shot is not detected.
+// Rotary pumps vibrate far less: expect to set it much lower there (often
+// 0.03-0.15). The "Threshold" page in the settings menu shows the live
+// level ("now") so it can be set with the pump running; the lowest
+// setting is 0.02.
 #define DEFAULT_VIB_THRESH 0.5
 // How long the vibration has to last before the timer starts (ms).
 // Filters out short bumps such as locking in or removing the portafilter.
@@ -150,6 +154,14 @@
 #define DEFAULT_THEME 0
 // How long the theme name is shown after switching themes (ms)
 #define THEME_PREVIEW_MS 2500
+// Shot alert: from this second on the screen flashes (black/white) so the
+// time is easy to catch from across the bar. 0 = off. Change it on the
+// device ("Alert at" page) or over serial ("alert 25"). Saved to flash.
+#define DEFAULT_ALERT_SEC 25
+// How fast the screen flashes during the alert (ms per half blink)
+#define ALERT_FLASH_INTERVAL_MS 250
+// How long the flashing lasts (ms). 0 = until the shot ends.
+#define ALERT_FLASH_MS 0
 // How long the final shot time stays on screen after the pump stops (ms).
 // A BOOT press or the next shot clears it earlier.
 #define SHOT_RESULT_HOLD_MS 15000

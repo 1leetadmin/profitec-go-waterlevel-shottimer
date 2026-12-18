@@ -14,7 +14,9 @@
 
 namespace {
     // Presets the tap cycles through. Serial allows any value in range.
-    const float THRESH_STEPS[] = {0.10f, 0.15f, 0.20f, 0.25f, 0.30f, 0.40f, 0.50f,
+    // Low steps are for rotary pumps, high ones for vibratory pumps.
+    const float THRESH_STEPS[] = {0.02f, 0.03f, 0.04f, 0.05f, 0.06f, 0.08f,
+                                  0.10f, 0.12f, 0.15f, 0.20f, 0.25f, 0.30f, 0.40f, 0.50f,
                                   0.60f, 0.75f, 1.00f, 1.25f, 1.50f, 2.00f, 3.00f};
     const uint16_t START_STEPS[] = {0, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000};
     const uint16_t STOP_STEPS[] = {250, 500, 750, 1000, 1500, 2000, 3000, 4000, 5000};
@@ -23,6 +25,20 @@ namespace {
     const uint8_t GREEN_MIN = 10, GREEN_MAX = 30;
     const uint8_t ORANGE_MIN = 15, ORANGE_MAX = 35;
     const uint8_t TARGET_MIN = 20, TARGET_MAX = 45;
+
+    // Shot alert: Off, then ALERT_MIN_SEC..ALERT_MAX_SEC in one second steps.
+    // Below the lowest second comes Off; button taps wrap Off <-> max.
+    uint8_t stepAlert(uint8_t v, int dir, bool wrap) {
+        const uint8_t lo = Settings::ALERT_MIN_SEC, hi = Settings::ALERT_MAX_SEC;
+        if(dir > 0) {
+            if(v == 0) return lo;
+            if(v >= hi) return wrap ? 0 : hi;
+            return v + 1;
+        }
+        if(v == 0) return wrap ? hi : 0;
+        if(v <= lo) return 0;
+        return v - 1;
+    }
 
     // One second up (dir > 0) or down. wrap: past the end goes round to the
     // other end (button taps); otherwise it stops at the end (encoder).
@@ -55,7 +71,8 @@ namespace {
     }
 
     // Rotation and theme first: they are the ones changed most often
-    enum Page { PAGE_ROTATE = 0, PAGE_THEME, PAGE_THRESH, PAGE_START, PAGE_STOP, PAGE_GREEN, PAGE_ORANGE, PAGE_TARGET, PAGE_COUNT };
+    // Threshold and shot alert next: the ones set when moving to a new machine
+    enum Page { PAGE_ROTATE = 0, PAGE_THEME, PAGE_THRESH, PAGE_ALERT, PAGE_START, PAGE_STOP, PAGE_GREEN, PAGE_ORANGE, PAGE_TARGET, PAGE_COUNT };
 
     // Rotation page choices: 0..3 = 0/90/180/270 degrees, 4 = Auto A, 5 = Auto B
     constexpr int ROT_CHOICES = 6;
@@ -135,6 +152,11 @@ namespace {
                 titleLabel.show("Threshold", CYAN);
                 snprintf(buf, sizeof(buf), "%.2f", Settings::current.vibThresh);
                 break;
+            case PAGE_ALERT:
+                titleLabel.show("Alert at", YELLOW);
+                if(Settings::current.alertSec) snprintf(buf, sizeof(buf), "%u s", Settings::current.alertSec);
+                else snprintf(buf, sizeof(buf), "Off");
+                break;
             case PAGE_START:
                 titleLabel.show("Start delay", CYAN);
                 snprintf(buf, sizeof(buf), "%.1f s", Settings::current.startDebounceMs / 1000.0f);
@@ -178,6 +200,9 @@ namespace {
         switch(page) {
             case PAGE_THRESH:
                 c.vibThresh = nextStep(THRESH_STEPS, c.vibThresh, dir, wrap);
+                break;
+            case PAGE_ALERT:
+                c.alertSec = stepAlert(c.alertSec, dir, wrap);
                 break;
             case PAGE_START:
                 c.startDebounceMs = nextStep(START_STEPS, c.startDebounceMs, dir, wrap);

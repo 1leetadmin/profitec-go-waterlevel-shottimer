@@ -13,8 +13,8 @@
  *   push the encoder -> next setting, hold it 1 s -> save and exit
  *   no press for SETTINGS_MENU_TIMEOUT_MS -> exit without saving
  *
- * Pages: rotation, theme, threshold, start delay, stop delay, green until,
- * orange until, ring full at.
+ * Pages: rotation, theme, threshold, alert at, start delay, stop delay,
+ * green until, orange until, ring full at.
  *
  * The threshold page shows the live vibration level so the threshold can be
  * set with the pump running (green = above threshold).

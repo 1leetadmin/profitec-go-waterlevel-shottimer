@@ -413,6 +413,12 @@ namespace Display {
         sendData16Bit(color);
     };
 
+    void setInverted(bool inverted) {
+        // This IPS panel runs with display inversion ON (0x21) as its normal
+        // state (see initReg), so "inverted" means switching it off (0x20)
+        sendCommand(inverted ? 0x20 : 0x21);
+    }
+
     void setBrightness(uint8_t brightness) {
         // Clip brightness if necessary
         if(brightness > 100) {

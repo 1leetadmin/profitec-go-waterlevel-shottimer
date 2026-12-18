@@ -127,6 +127,12 @@ namespace Display {
      * so clear and redraw after changing it.
      */
     void setRotation(uint16_t degrees);
+
+    /**
+     * Inverts all colours on screen at once (true) or back to normal (false).
+     * Used to flash the screen for the shot alert; nothing is redrawn.
+     */
+    void setInverted(bool inverted);
     uint16_t getRotation();
 }
 

@@ -25,6 +25,8 @@ struct ShotSettings {
     uint8_t targetSec;
     // Index of the active UI theme (see themes.h)
     uint8_t theme;
+    // Shot alert: the screen flashes from this second on (0 = off)
+    uint8_t alertSec;
 };
 
 /**
@@ -44,7 +46,7 @@ struct DisplaySettings {
 
 namespace Settings {
     // Allowed ranges (also used to validate data read from flash / serial)
-    constexpr float VIB_THRESH_MIN = 0.05f;
+    constexpr float VIB_THRESH_MIN = 0.02f;
     constexpr float VIB_THRESH_MAX = 5.0f;
     constexpr uint16_t START_DEBOUNCE_MIN_MS = 0;
     constexpr uint16_t START_DEBOUNCE_MAX_MS = 10000;
@@ -52,6 +54,9 @@ namespace Settings {
     constexpr uint16_t STOP_DELAY_MAX_MS = 10000;
     constexpr uint8_t ZONE_MIN_SEC = 5;
     constexpr uint8_t ZONE_MAX_SEC = 60;
+    // Shot alert range (0 = off)
+    constexpr uint8_t ALERT_MIN_SEC = 10;
+    constexpr uint8_t ALERT_MAX_SEC = 60;
 
     // Active settings
     extern ShotSettings current;

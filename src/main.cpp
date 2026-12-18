@@ -145,6 +145,54 @@ void showTimer(long tPassed) {
 
 
 /**
+ * Shot alert: from Settings::current.alertSec on, the whole screen flashes
+ * (colours inverted on and off) at full brightness so the time is easy to
+ * catch from across the bar.
+ */
+struct ShotAlert {
+  bool active = false;
+  bool inverted = false;
+  unsigned long tStart = 0;
+  unsigned long tToggle = 0;
+
+  void update(long second) {
+    uint8_t at = Settings::current.alertSec;
+    if(at == 0) return;
+    unsigned long now = millis();
+    if(!active) {
+      if(second < at) return;
+      active = true;
+      tStart = now;
+      tToggle = now;
+      Display::setBrightness(100);
+      setInverted(true);
+      return;
+    }
+    if(ALERT_FLASH_MS > 0 && now - tStart >= (unsigned long)ALERT_FLASH_MS) {
+      if(inverted) setInverted(false);
+      return;
+    }
+    if(now - tToggle >= ALERT_FLASH_INTERVAL_MS) {
+      tToggle = now;
+      setInverted(!inverted);
+    }
+  }
+
+  // Back to the normal look (call when the shot ends)
+  void end() {
+    if(inverted) setInverted(false);
+    if(active) Display::setBrightness(Themes::active().brightness);
+    active = false;
+  }
+
+  void setInverted(bool on) {
+    inverted = on;
+    Display::setInverted(on);
+  }
+};
+
+
+/**
  * Called once a vibration has been detected while awake. Keeps sampling
  * until the vibration has lasted for the start debounce time.
  * Returns false if the vibration stops for longer than the stop delay first
@@ -178,6 +226,7 @@ void timerRoutine(long tStart) {
   status.showStatus(StatusIndicatorState::TIMER, STATUS_COLOR);
   long shownSecond = (millis() - tStart) / TIMER_INCREMENT_MS;
   showTimer(millis() - tStart);
+  ShotAlert alert;
 
   while(true) {
     if(Vibration::check()) {
@@ -193,7 +242,9 @@ void timerRoutine(long tStart) {
       shownSecond = second;
       showTimer(tPassed);
     }
+    alert.update(second);
   }
+  alert.end();
 
   // Final shot time: up to the last detected vibration, so the stop delay
   // is not counted as part of the shot

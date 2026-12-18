@@ -51,11 +51,12 @@ The building manual can be found [here](doc/manual/manual.pdf)
 I unfortunately don't have a second machine to test how well the settings transfer to different machines, so here are some hints on how to dial in things like detection sensitivity and timings. All relevent parameters (**highlighted in bold**) can be adjusted in [include/config.h](include/config.h). Shot detection can also be tuned on the device without reflashing, see below. For other parameters you need to reflash the firmware after making any changes. Refer to the manual on how to flash the firmware. **Never connect to the display via USB when the display cable is plugged in to avoid damage to your computer.** The 5V lines of the USB port and the display cable are connected!
 
 ### Tuning shot detection on the device (vibration pumps, E61 machines)
-Three shot detection settings can be changed without reflashing, and are saved to flash so they survive power cycles:
+These shot settings can be changed without reflashing, and are saved to flash so they survive power cycles:
 
 | Setting | Default | What it does |
 |---|---|---|
-| Threshold | 0.50 | Minimum vibration (standard deviation of acceleration, m/s²) that counts as "pump running". Lower = more sensitive. Also used for waking the display. |
+| Threshold | 0.50 | Minimum vibration (standard deviation of acceleration, m/s²) that counts as "pump running". Lower = more sensitive. Also used for waking the display. Goes from 0.02 to 3.00: rotary pumps are quiet and usually need 0.03 to 0.15, vibration pumps (Rocket, Profitec GO) 0.3 to 1.0. |
+| Alert at | 25 s | From this second on the whole screen flashes (colours inverted, full brightness) until the shot ends. Off, or 10 to 60 s. |
 | Start delay | 2.0 s | Vibration has to last this long before the timer starts. Filters out bumps such as locking in the portafilter. The shot is still timed from the first vibration. |
 | Stop delay | 1.0 s | Vibration has to be gone this long before the shot is over. Bridges short dips in the signal. The final time is taken at the last vibration, so this does not add to the shot time. |
 
@@ -64,7 +65,7 @@ If BOOT is hidden inside an enclosure, wire a push button between **GP22** and *
 - Tap BOOT to step to the next value (wraps around).
 - Hold BOOT about 1 s (the screen shows `next`) and let go to go to the next setting. Holding it on the last setting saves and exits ("Saved").
 - Keep holding BOOT for 2.5 s (the screen shows `Save`) to save and exit from any page.
-- Page order: Rotation, Theme, Threshold, Start delay, Stop delay, Green until, Orange until, Ring full at.
+- Page order: Rotation, Theme, Threshold, Alert at, Start delay, Stop delay, Green until, Orange until, Ring full at.
 - If nothing is pressed for 30 seconds the menu closes without saving ("Cancelled").
 - The threshold page shows the live vibration level (`now 0.xx`) in green when it is above the threshold. Pull a blank shot and pick a threshold well below the green reading while the pump runs, and above the grey reading at idle.
 

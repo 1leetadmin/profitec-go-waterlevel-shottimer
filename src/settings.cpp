@@ -8,7 +8,7 @@
 // Layout of the settings block in the emulated EEPROM (last flash sector)
 namespace {
     constexpr uint32_t SETTINGS_MAGIC = 0x53313645;  // "E61S"
-    constexpr uint8_t SETTINGS_VERSION = 3;
+    constexpr uint8_t SETTINGS_VERSION = 4;
     constexpr size_t EEPROM_SIZE = 256;
 
     struct Payload {
@@ -23,13 +23,47 @@ namespace {
         uint32_t checksum;
     };
 
+    // Version 2/3 shot settings (no shot alert yet)
+    struct ShotSettingsV2 {
+        float vibThresh;
+        uint16_t startDebounceMs;
+        uint16_t stopDelayMs;
+        uint8_t greenEndSec;
+        uint8_t orangeEndSec;
+        uint8_t targetSec;
+        uint8_t theme;
+    };
+
+    // Version 3 layout (v2 shot settings + display settings)
+    struct PayloadV3 {
+        ShotSettingsV2 shot;
+        DisplaySettings display;
+    };
+    struct StoredSettingsV3 {
+        uint32_t magic;
+        uint8_t version;
+        PayloadV3 data;
+        uint32_t checksum;
+    };
+
     // Version 2 layout (shot settings incl. zones/theme, no display settings)
     struct StoredSettingsV2 {
         uint32_t magic;
         uint8_t version;
-        ShotSettings data;
+        ShotSettingsV2 data;
         uint32_t checksum;
     };
+
+    // Copies older shot settings over the defaults (alert stays at default)
+    void applyV2(const ShotSettingsV2& old, ShotSettings& out) {
+        out.vibThresh = old.vibThresh;
+        out.startDebounceMs = old.startDebounceMs;
+        out.stopDelayMs = old.stopDelayMs;
+        out.greenEndSec = old.greenEndSec;
+        out.orangeEndSec = old.orangeEndSec;
+        out.targetSec = old.targetSec;
+        out.theme = old.theme;
+    }
 
     // Version 1 layout (shot detection only), kept so an update keeps the
     // user's tuned values
@@ -54,10 +88,6 @@ namespace {
             h *= 16777619u;
         }
         return h;
-    }
-
-    uint32_t checksum(const ShotSettings& s) {
-        return fnv1a(&s, sizeof(s));
     }
 
     uint32_t checksum(const Payload& s) {
@@ -89,7 +119,8 @@ ShotSettings current = {
     DEFAULT_GREEN_END_SEC,
     DEFAULT_ORANGE_END_SEC,
     DEFAULT_TARGET_SEC,
-    DEFAULT_THEME
+    DEFAULT_THEME,
+    DEFAULT_ALERT_SEC
 };
 
 DisplaySettings display = {
@@ -112,6 +143,7 @@ void resetDefaults() {
     current.orangeEndSec = DEFAULT_ORANGE_END_SEC;
     current.targetSec = DEFAULT_TARGET_SEC;
     current.theme = DEFAULT_THEME;
+    current.alertSec = DEFAULT_ALERT_SEC;
 }
 
 void clamp() {
@@ -128,6 +160,8 @@ void clamp() {
     if(current.greenEndSec >= current.orangeEndSec) current.greenEndSec = current.orangeEndSec - 1;
     if(current.greenEndSec < ZONE_MIN_SEC) current.greenEndSec = ZONE_MIN_SEC;
     if(current.theme >= Themes::COUNT) current.theme = 0;
+    if(current.alertSec != 0 && current.alertSec < ALERT_MIN_SEC) current.alertSec = ALERT_MIN_SEC;
+    if(current.alertSec > ALERT_MAX_SEC) current.alertSec = ALERT_MAX_SEC;
     display.rotation = normRotation(display.rotation);
     display.refRotation = normRotation(display.refRotation);
     if(display.autoMode > 2) display.autoMode = 0;
@@ -163,8 +197,22 @@ bool load() {
         EEPROM.get(0, old);
         resetDefaults();
         resetDisplayDefaults();
-        if(old.checksum == checksum(old.data)) {
-            current = old.data;
+        if(old.checksum == fnv1a(&old.data, sizeof(old.data))) {
+            applyV2(old.data, current);
+            clamp();
+            return true;
+        }
+        return false;
+    }
+    if(stored.magic == SETTINGS_MAGIC && stored.version == 3) {
+        // Previous firmware without the shot alert: keep everything else
+        StoredSettingsV3 old;
+        EEPROM.get(0, old);
+        resetDefaults();
+        resetDisplayDefaults();
+        if(old.checksum == fnv1a(&old.data, sizeof(old.data))) {
+            applyV2(old.data.shot, current);
+            display = old.data.display;
             clamp();
             return true;
         }
@@ -205,6 +253,8 @@ void print() {
     Serial.printf("orange %u   (orange until, s; red after)\r\n", current.orangeEndSec);
     Serial.printf("target %u   (ring full at, s)\r\n", current.targetSec);
     Serial.printf("theme  %u   (%s)\r\n", current.theme, Themes::get(current.theme).name);
+    if(current.alertSec) Serial.printf("alert  %u   (screen flashes from this second)\r\n", current.alertSec);
+    else Serial.print("alert  0   (shot alert off)\r\n");
     if(display.autoMode) {
         Serial.printf("rotate auto%c   (auto-orient; calibrated: %s, ref %u deg at %.0f deg)\r\n",
             display.autoMode == 1 ? 'a' : 'b', display.refValid ? "yes" : "no",
