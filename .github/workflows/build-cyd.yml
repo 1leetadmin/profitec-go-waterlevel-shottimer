@@ -49,7 +49,7 @@ jobs:
         working-directory: cyd/sensor-node
         run: |
           pio run -e node
-          cp .pio/build/node/firmware.uf2 e61-cyd-sensor-node.uf2
+          cp .pio/build/node/firmware.uf2 ../e61-cyd-sensor-node.uf2
 
       - uses: actions/upload-artifact@v4
         with:
@@ -57,7 +57,7 @@ jobs:
           path: |
             cyd/e61-shottimer-cyd-full.bin
             cyd/e61-shottimer-cyd-ota.bin
-            cyd/sensor-node/e61-cyd-sensor-node.uf2
+            cyd/e61-cyd-sensor-node.uf2
           if-no-files-found: error
 
   release:
