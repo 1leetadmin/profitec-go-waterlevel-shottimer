@@ -1,0 +1,95 @@
+name: Build CYD firmware
+
+on:
+  push:
+    paths:
+      - "cyd/**"
+      - "include/logo.h"
+      - ".github/workflows/build-cyd.yml"
+  pull_request:
+    paths:
+      - "cyd/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+            ~/.platformio/packages
+            ~/.platformio/platforms
+            ~/.platformio/penv
+          key: pio-cyd-${{ runner.os }}-${{ hashFiles('cyd/platformio.ini', 'cyd/sensor-node/platformio.ini') }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build the CYD timer
+        working-directory: cyd
+        # FW_VERSION is shown on the boot screen; cyd-r<N> matches the release tag
+        run: PLATFORMIO_BUILD_FLAGS="-DFW_VERSION=\\\"cyd-r${GITHUB_RUN_NUMBER}\\\"" pio run -e cyd
+
+      - name: Make the flash files
+        working-directory: cyd
+        run: |
+          tools/merge_bin.sh "$HOME/.platformio/penv/bin/python -m esptool" e61-shottimer-cyd-full.bin
+          cp .pio/build/cyd/firmware.bin e61-shottimer-cyd-ota.bin
+
+      - name: Build the RP2040 sensor node
+        working-directory: cyd/sensor-node
+        run: |
+          pio run -e node
+          cp .pio/build/node/firmware.uf2 e61-cyd-sensor-node.uf2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e61-shottimer-cyd
+          path: |
+            cyd/e61-shottimer-cyd-full.bin
+            cyd/e61-shottimer-cyd-ota.bin
+            cyd/sensor-node/e61-cyd-sensor-node.uf2
+          if-no-files-found: error
+
+  release:
+    # Each push to a CYD branch publishes a pre-release tagged cyd-r<N>.
+    # Never marked "latest", so the RP2040 and ESP32 download links stay as they are.
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'feat/cyd')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: e61-shottimer-cyd
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cyd-r${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: CYD firmware r${{ github.run_number }} (${{ github.ref_name }})
+          prerelease: true
+          make_latest: false
+          body: |
+            Shot timer for the ESP32-2432S028 "Cheap Yellow Display", built from `${{ github.ref_name }}` at ${{ github.sha }}.
+            **Untested on hardware until confirmed.**
+
+            * First time (USB): **e61-shottimer-cyd-full.bin**. Open https://espressif.github.io/esptool-js/ in Chrome or Edge,
+              Connect, set Flash Address to **0x0**, pick this file, Program. Full steps: `doc/CYD_FLASHING.md`.
+            * Later (Wi-Fi): **e61-shottimer-cyd-ota.bin** on the timer's web page, System tab, Firmware update.
+            * Only if you use the RP2040 board as the vibration sensor: **e61-cyd-sensor-node.uf2**. Hold BOOT on the
+              RP2040-LCD-1.28 while plugging it in, then drag the file onto the RPI-RP2 drive.
+          files: |
+            e61-shottimer-cyd-full.bin
+            e61-shottimer-cyd-ota.bin
+            e61-cyd-sensor-node.uf2
