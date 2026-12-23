@@ -1,6 +1,6 @@
 // E61 shot timer, CYD edition.
 // Guition ESP32-2432S028 "Cheap Yellow Display" (2.8" 320x240 touch screen)
-// + GY-521 (MPU6050) or the RP2040 sensor node on CN1.
+// + GY-521 (MPU6050) on the CN1 plug.
 // UNTESTED ON HARDWARE. See doc/CYD.md for the feature list and use.
 #include <Arduino.h>
 #include "config.h"
@@ -31,7 +31,6 @@ namespace {
             "  panel 0-2         0 ILI9341, 1 ST7789, 2 ST7789 alt start-up\r\n"
             "  invert 0|1        flip colour inversion\r\n"
             "  touchcal          calibrate the touch screen\r\n"
-            "  sensor 0-2        0 auto, 1 GY-521, 2 sensor node (restarts)\r\n"
             "  beep              test the speaker\r\n"
             "  factory           erase all settings and history\r\n"
             "  restart"));
@@ -39,12 +38,8 @@ namespace {
 
     void status() {
         VibWindow w = Imu::peek();
-        Serial.printf("fw %s, sensor %s: %s (WHO_AM_I 0x%02X, errors %lu)\r\n", FW_VERSION,
-            Imu::sourceName(), Imu::present() ? "OK" : "MISSING", Imu::whoAmI(), (unsigned long)Imu::errorCount());
-        if(Imu::activeSource() == Imu::SRC_NODE) {
-            Serial.printf("sensor node: %lu frames, %lu lost\r\n",
-                (unsigned long)Imu::nodeFrames(), (unsigned long)Imu::nodeDropped());
-        }
+        Serial.printf("fw %s, GY-521 %s (WHO_AM_I 0x%02X, errors %lu)\r\n", FW_VERSION,
+            Imu::present() ? "OK" : "MISSING", Imu::whoAmI(), (unsigned long)Imu::errorCount());
         Serial.printf("light sensor %d, free heap %lu\r\n", Extras::ldrRaw(), (unsigned long)ESP.getFreeHeap());
         Serial.printf("vibration %.3f (threshold %.2f), pump share %.0f%%\r\n",
             w.level, Store::s.vibThresh, w.pumpRatio * 100);
@@ -93,12 +88,7 @@ namespace {
             Ui::startTouchCalibration();
         } else if(verb == "beep") {
             Extras::testBeep();
-        } else if(verb == "sensor") {
-            Store::s.vibSource = constrain(arg.toInt(), 0, 2);
-            Store::save();
-            Serial.println("Saved, restarting");
-            delay(300);
-            ESP.restart();
+
         } else if(verb == "factory") {
             Store::factoryReset();
             Shot::clearHistory();
@@ -129,10 +119,9 @@ void setup() {
     Store::begin();
     Touch::begin();
     Extras::begin();
-    bool imuOk = Imu::begin(Store::s.vibSource);
+    bool imuOk = Imu::begin();
     Imu::setPumpHz(Store::s.pumpHz);
     if(imuOk) Serial.println("Vibration: GY-521 found on CN1");
-    else if(Imu::activeSource() == Imu::SRC_NODE) Serial.println("Vibration: listening for the sensor node on CN1 (IO27)");
     else Serial.println("Vibration: GY-521 NOT FOUND - check CN1: SDA IO27, SCL IO22, 3V3, GND");
     Shot::begin();
     Ui::begin();

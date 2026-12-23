@@ -228,7 +228,6 @@ namespace {
         num("nightTo", s.nightTo, 0);
         num("sleepMin", s.sleepMin, 0);
         num("splash", s.splash, 0);
-        num("vibSource", s.vibSource, 0);
         num("led", s.led, 0);
         num("ledBright", s.ledBright, 0);
         num("beep", s.beep, 0);
@@ -294,8 +293,6 @@ namespace {
         argNum("nightTo", s.nightTo, 0, 23);
         argNum("sleepMin", s.sleepMin, 0, 60);
         argNum("splash", s.splash, 0, 1);
-        uint8_t oldSource = s.vibSource;
-        argNum("vibSource", s.vibSource, 0, 2);
         argNum("led", s.led, 0, 1);
         argNum("ledBright", s.ledBright, 5, 100);
         argNum("beep", s.beep, 0, 2);
@@ -332,10 +329,6 @@ namespace {
         Ui::applyDisplaySettings();
         Ui::wake();
         server.send(200, "application/json", "{\"ok\":true}");
-        if(s.vibSource != oldSource) {   // the sensor pins change: restart
-            delay(500);
-            ESP.restart();
-        }
     }
 
     void handleService() {

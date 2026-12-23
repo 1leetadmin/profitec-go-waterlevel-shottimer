@@ -1,7 +1,7 @@
 // CYD shot timer: pins and defaults.
 // Hardware: Guition ESP32-2432S028 "Cheap Yellow Display" (ESP32-WROOM-32,
 // 2.8" 320x240 TFT, XPT2046 resistive touch, RGB LED, speaker socket, LDR).
-// Vibration: GY-521 (MPU6050) on CN1 *or* the RP2040 "sensor node" on CN1.
+// Vibration: GY-521 (MPU6050) on the CN1 plug.
 // See doc/CYD_WIRING.md. Everything here is UNTESTED ON HARDWARE.
 #pragma once
 
@@ -27,8 +27,8 @@
 // Light sensor (LDR) next to the screen
 #define PIN_LDR 34
 // CN1 (4-pin JST 1.25 mm): GND, IO22, IO27, 3V3
-#define PIN_CN1_IO27 27          // GY-521 SDA, or sensor node TX -> CYD RX
-#define PIN_CN1_IO22 22          // GY-521 SCL, or CYD TX -> sensor node RX
+#define PIN_CN1_IO27 27          // GY-521 SDA
+#define PIN_CN1_IO22 22          // GY-521 SCL
 
 // PWM channels (fixed so the speaker never shares a timer with the LEDs)
 #define CH_BL 0
@@ -38,11 +38,8 @@
 #define CH_SPEAKER 8
 
 // ---------------- Vibration sensor ----------------
-#define IMU_SAMPLE_HZ 500        // samples per second (GY-521 and sensor node)
+#define IMU_SAMPLE_HZ 500        // samples per second
 #define IMU_WINDOW 50            // samples per window (100 ms at 500 Hz)
-#define NODE_BAUD 115200         // sensor node UART speed
-// Sources: 0 = auto (GY-521 if it answers, else sensor node), 1 = GY-521, 2 = node
-#define DEF_VIB_SOURCE 0
 
 // ---------------- Touch ----------------
 #define TOUCH_LONG_MS 800

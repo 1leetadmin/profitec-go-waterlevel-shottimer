@@ -1,8 +1,6 @@
-// Vibration sensing. Two sources, both on the CYD's CN1 connector:
-//  * GY-521 / MPU6050 over I2C (SDA IO27, SCL IO22), sampled here at 500 Hz
-//  * the RP2040 "sensor node" over UART (node TX -> IO27), which streams
-//    raw accelerometer samples at 500 Hz in the same units.
-// Either way the same 100 ms window maths (level, 50 Hz pump share) runs here.
+// Vibration sensing: GY-521 / MPU6050 on the CYD's CN1 plug (I2C, SDA IO27,
+// SCL IO22). A background task samples it at IMU_SAMPLE_HZ and publishes one
+// result per 100 ms window (level, 50 Hz pump share).
 #pragma once
 #include <Arduino.h>
 
@@ -15,12 +13,7 @@ struct VibWindow {
 };
 
 namespace Imu {
-    enum Source { SRC_AUTO, SRC_GY521, SRC_NODE };
-    bool begin(uint8_t source); // false if no sensor answered (yet)
-    uint8_t activeSource();     // SRC_GY521 or SRC_NODE
-    const char* sourceName();
-    uint32_t nodeFrames();      // valid frames from the sensor node
-    uint32_t nodeDropped();     // frames lost (sequence gaps / bad checksum)
+    bool begin();               // false if no sensor answered (it keeps retrying)
     bool present();
     uint8_t whoAmI();
     // Copies the newest window. Returns true if it is newer than lastSeq.

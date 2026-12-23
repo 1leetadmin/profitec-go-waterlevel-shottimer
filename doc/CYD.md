@@ -1,13 +1,11 @@
 # E61 shot timer, CYD edition
 
 Guition **ESP32-2432S028** "Cheap Yellow Display" (2.8" 320x240 touch screen,
-ESP32, RGB LED, speaker socket, light sensor) + a vibration sensor on its CN1
-plug: either a **GY-521** (MPU6050) or the **RP2040 sensor node** (your
-Waveshare RP2040-LCD-1.28, using only its motion sensor).
+ESP32, RGB LED, speaker socket, light sensor) + a **GY-521** (MPU6050)
+vibration sensor on its CN1 plug. Nothing else to wire.
 
-* Code: `cyd/` (its own PlatformIO project, env `cyd`) and `cyd/sensor-node/`
-  (env `node`, for the RP2040 board). The `esp32/` (ST7735) and RP2040 builds
-  are untouched.
+* Code: `cyd/` (its own PlatformIO project, env `cyd`). The `esp32/` (ST7735)
+  and RP2040 builds are untouched.
 * Wiring: `doc/CYD_WIRING.md`. Flashing: `doc/CYD_FLASHING.md`.
 * Releases: GitHub releases tagged `cyd-r<N>` (pre-releases, never "latest").
 
@@ -55,9 +53,6 @@ hardware yet.** See "Untested" at the bottom.
   **Setup > Auto bright**: "On" if a darker room should dim the screen; if it
   does the opposite, pick "On (rev)". The edit screen shows the live sensor
   reading.
-* **Two vibration sensors to choose from** (Setup > Sensor): Auto (GY-521 if
-  one answers at power-on, otherwise the sensor node), GY-521, Sensor node.
-  The timer restarts when you change it.
 
 ## Using the touch screen
 
@@ -94,19 +89,17 @@ result stays 15 s, a tap closes it.
 Exactly as in the ESP32 build: 500 accelerometer samples a second, worked out
 every 100 ms into "how much is the machine shaking" (largest per-axis standard
 deviation, m/s^2) and "how much of that is at 50/100 Hz" (the vibe pump's own
-rhythm). With the sensor node the RP2040 only reads the sensor and streams the
-raw samples; the CYD does all the maths, so threshold, calibration and filter
-behave the same for both sensors.
+rhythm).
 
 ## USB serial console
 
-115200 baud. `help`, `status` (sensor, node frame count, light sensor, free
-memory), `vib on`, `thresh 0.4`, `panel 0-2`, `invert 0|1`, `rotation 0|1`,
-`touchcal`, `sensor 0-2`, `beep`, `wifi <name> <password>`, `factory`.
+115200 baud. `help`, `status` (GY-521, light sensor, free memory), `vib on`,
+`thresh 0.4`, `panel 0-2`, `invert 0|1`, `rotation 0|1`, `touchcal`, `beep`,
+`wifi <name> <password>`, `factory`.
 
 ## Untested
 
-None of this has run on a real CYD or on the RP2040 sensor node yet. The parts
+None of this has run on a real CYD yet. The parts
 most likely to need a tweak:
 
 * **Panel type and colours** on your two-USB board (ST7789 vs ILI9341,
@@ -115,8 +108,8 @@ most likely to need a tweak:
   numbers; calibration fixes any board).
 * **Light sensor direction and range** (hence "On" and "On (rev)").
 * **Speaker loudness** ("Quiet" uses a low duty cycle; depends on the speaker).
-* **Sensor node**: the QMI8658 set-up and the UART link have not been tried on
-  your board; the CYD shows "No vibration sensor (sensor node)" until frames
-  arrive. The node's USB console prints a status line every 2 s.
-* **Thresholds**: the sensor node's QMI8658 reads on the same scale as the
-  MPU6050, but mounting differs, so run Auto-calibrate either way.
+* **GY-521 on CN1**: same sensor code as the ESP32 build, but on the CYD's
+  IO27/IO22 instead of 21/22. The Home screen says "No vibration sensor" if it
+  doesn't answer.
+* **Threshold**: depends on where the sensor is mounted, so run
+  Auto-calibrate once it's fixed in place.

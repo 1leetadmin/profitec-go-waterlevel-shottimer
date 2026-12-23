@@ -43,7 +43,6 @@ void defaults() {
     s.nightTo = DEF_NIGHT_TO;
     s.sleepMin = DEF_SLEEP_MIN;
     s.splash = 1;
-    s.vibSource = DEF_VIB_SOURCE;
     s.led = DEF_LED;
     s.ledBright = DEF_LED_BRIGHT;
     s.beep = DEF_BEEP;
@@ -79,7 +78,6 @@ void begin() {
     if(s.preset >= NUM_PRESETS) s.preset = 0;
     if(s.rotation > 1) s.rotation = 0;
     if(s.panel > 2) s.panel = DEF_PANEL;
-    if(s.vibSource > 2) s.vibSource = DEF_VIB_SOURCE;
     if(!(s.vibThresh > 0.005f && s.vibThresh < 50.0f)) s.vibThresh = DEF_VIB_THRESH;
     s.tz[sizeof(s.tz) - 1] = 0;
     s.ntfyTopic[sizeof(s.ntfyTopic) - 1] = 0;

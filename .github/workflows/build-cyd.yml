@@ -25,7 +25,7 @@ jobs:
             ~/.platformio/packages
             ~/.platformio/platforms
             ~/.platformio/penv
-          key: pio-cyd-${{ runner.os }}-${{ hashFiles('cyd/platformio.ini', 'cyd/sensor-node/platformio.ini') }}
+          key: pio-cyd-${{ runner.os }}-${{ hashFiles('cyd/platformio.ini') }}
 
       - uses: actions/setup-python@v5
         with:
@@ -45,19 +45,12 @@ jobs:
           tools/merge_bin.sh "$HOME/.platformio/penv/bin/python -m esptool" e61-shottimer-cyd-full.bin
           cp .pio/build/cyd/firmware.bin e61-shottimer-cyd-ota.bin
 
-      - name: Build the RP2040 sensor node
-        working-directory: cyd/sensor-node
-        run: |
-          pio run -e node
-          cp .pio/build/node/firmware.uf2 ../e61-cyd-sensor-node.uf2
-
       - uses: actions/upload-artifact@v4
         with:
           name: e61-shottimer-cyd
           path: |
             cyd/e61-shottimer-cyd-full.bin
             cyd/e61-shottimer-cyd-ota.bin
-            cyd/e61-cyd-sensor-node.uf2
           if-no-files-found: error
 
   release:
@@ -81,15 +74,12 @@ jobs:
           prerelease: true
           make_latest: false
           body: |
-            Shot timer for the ESP32-2432S028 "Cheap Yellow Display", built from `${{ github.ref_name }}` at ${{ github.sha }}.
+            Shot timer for the ESP32-2432S028 "Cheap Yellow Display" with a GY-521 on CN1, built from `${{ github.ref_name }}` at ${{ github.sha }}.
             **Untested on hardware until confirmed.**
 
             * First time (USB): **e61-shottimer-cyd-full.bin**. Open https://espressif.github.io/esptool-js/ in Chrome or Edge,
               Connect, set Flash Address to **0x0**, pick this file, Program. Full steps: `doc/CYD_FLASHING.md`.
             * Later (Wi-Fi): **e61-shottimer-cyd-ota.bin** on the timer's web page, System tab, Firmware update.
-            * Only if you use the RP2040 board as the vibration sensor: **e61-cyd-sensor-node.uf2**. Hold BOOT on the
-              RP2040-LCD-1.28 while plugging it in, then drag the file onto the RPI-RP2 drive.
           files: |
             e61-shottimer-cyd-full.bin
             e61-shottimer-cyd-ota.bin
-            e61-cyd-sensor-node.uf2

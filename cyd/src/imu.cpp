@@ -11,9 +11,7 @@ namespace {
     volatile uint32_t errors = 0;
     volatile uint32_t consecErr = 0;
     volatile uint8_t pumpHz = DEF_PUMP_HZ;
-    volatile uint8_t src = Imu::SRC_GY521;
-    volatile uint32_t lastSampleMs = 0;
-    volatile uint32_t frames = 0, dropped = 0;
+
 
     // ±4 g full scale: 8192 LSB per g
     const float LSB_TO_MS2 = 9.80665f / 8192.0f;
@@ -122,7 +120,6 @@ namespace {
 
     void addSample(const int16_t v[3]) {
         for(int a = 0; a < 3; a++) buf[nBuf][a] = v[a] * LSB_TO_MS2;
-        lastSampleMs = millis();
         nBuf++;
         if(nBuf >= IMU_WINDOW) {
             processWindow();
@@ -154,86 +151,21 @@ namespace {
         }
     }
 
-    // Sensor node: 10-byte frames, 500 per second
-    //   0xA5 0x5A seq ax_lo ax_hi ay_lo ay_hi az_lo az_hi xor(seq..az_hi)
-    // ax/ay/az: signed 16 bit, +-4 g = 8192 per g (same scale as the MPU6050)
-    void taskUart(void*) {
-        uint8_t f[10];
-        int n = 0;
-        int lastSeq = -1;
-        for(;;) {
-            int avail = Serial2.available();
-            if(avail <= 0) {
-                if(millis() - lastSampleMs > 500) ok = false;
-                vTaskDelay(1);
-                continue;
-            }
-            while(avail-- > 0) {
-                uint8_t b = Serial2.read();
-                if(n == 0) { if(b == 0xA5) f[n++] = b; continue; }
-                if(n == 1) {
-                    if(b == 0x5A) f[n++] = b;
-                    else n = (b == 0xA5) ? 1 : 0;
-                    continue;
-                }
-                f[n++] = b;
-                if(n < 10) continue;
-                n = 0;
-                uint8_t x = 0;
-                for(int i = 2; i < 9; i++) x ^= f[i];
-                if(x != f[9]) { dropped++; errors++; continue; }
-                if(lastSeq >= 0) {
-                    uint8_t gap = (uint8_t)(f[2] - lastSeq - 1);
-                    if(gap && gap < 100) dropped += gap;
-                }
-                lastSeq = f[2];
-                frames++;
-                ok = true;
-                consecErr = 0;
-                int16_t v[3];
-                for(int a = 0; a < 3; a++) v[a] = (int16_t)(f[3 + a * 2] | (f[4 + a * 2] << 8));
-                addSample(v);
-            }
-        }
-    }
 }
 
 namespace Imu {
 
-bool begin(uint8_t source) {
-    bool found = false;
-    if(source != SRC_NODE) {
-        Wire.begin(PIN_CN1_IO27, PIN_CN1_IO22, 400000);
-        found = probe(ADDR_LO) || probe(ADDR_HI);
-        if(found) found = configure();
-    }
-    if(found || source == SRC_GY521) {
-        // Run the sampler even without a sensor: it keeps retrying, so a
-        // sensor plugged in later (or a loose wire) recovers on its own.
-        src = SRC_GY521;
-        ok = found;
-        xTaskCreatePinnedToCore(taskI2c, "imu", 4096, nullptr, 3, nullptr, 0);
-        return found;
-    }
-    // Sensor node on the same two pins: free them from I2C first
-    if(source != SRC_NODE) Wire.end();
-    src = SRC_NODE;
-    ok = false;
-    Serial2.setRxBufferSize(2048);
-    Serial2.begin(NODE_BAUD, SERIAL_8N1, PIN_CN1_IO27, PIN_CN1_IO22);
-    xTaskCreatePinnedToCore(taskUart, "node", 4096, nullptr, 3, nullptr, 0);
-    return false;
+bool begin() {
+    Wire.begin(PIN_CN1_IO27, PIN_CN1_IO22, 400000);
+    ok = probe(ADDR_LO) || probe(ADDR_HI);
+    if(ok) ok = configure();
+    // Run the sampler even without a sensor: it keeps retrying, so a sensor
+    // plugged in later (or a loose wire) recovers on its own.
+    xTaskCreatePinnedToCore(taskI2c, "imu", 4096, nullptr, 3, nullptr, 0);
+    return ok;
 }
 
-uint8_t activeSource() { return src; }
-const char* sourceName() { return src == SRC_NODE ? "sensor node" : "GY-521"; }
-uint32_t nodeFrames() { return frames; }
-uint32_t nodeDropped() { return dropped; }
-
-bool present() {
-    if(src == SRC_NODE) return ok && millis() - lastSampleMs < 500;
-    return ok && consecErr < 50;
-}
+bool present() { return ok && consecErr < 50; }
 uint8_t whoAmI() { return who; }
 
 bool latest(VibWindow& out, uint32_t& lastSeq) {

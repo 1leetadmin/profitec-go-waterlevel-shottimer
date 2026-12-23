@@ -69,7 +69,6 @@ button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;backgroun
   <div><label>Flash screen from (s, 0 = off)</label><input name="alertS" type="number"></div></div>
   <div class="two"><div><label>50 Hz pump filter (experimental)</label><select name="pumpFilter"><option value="0">Off</option><option value="1">On</option></select></div>
   <div><label>Filter minimum share</label><input name="pumpRatioMin" type="number" step="0.05"></div></div>
-  <label>Vibration sensor (the timer restarts when this changes)</label><select name="vibSource"><option value="0">Auto (GY-521 if found, else sensor node)</option><option value="1">GY-521 on CN1</option><option value="2">RP2040 sensor node on CN1</option></select>
   <label>Mains frequency</label><select name="pumpHz"><option value="50">50 Hz (NZ, AU, UK, EU)</option><option value="60">60 Hz (US)</option></select>
   <small>Tip: Auto-calibrate on the timer (Setup tab, "Auto-calibrate") sets the threshold for you.</small>
  </div>

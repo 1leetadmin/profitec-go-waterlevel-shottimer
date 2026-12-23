@@ -87,7 +87,6 @@ namespace {
     int menuTop = 0, menuIdx = 0;
     float menuScroll = 0;
     bool setupDirty = false;
-    bool restartNeeded = false;
     uint32_t setupActivity = 0;
     int confirmService = -1;
     uint32_t confirmUntil = 0;
@@ -197,7 +196,6 @@ namespace {
 
     const char* OFFON[] = {"Off", "On"};
     const char* ROT_NAMES[] = {"Normal", "Upside down"};
-    const char* SRC_NAMES[] = {"Auto", "GY-521", "Sensor node"};
     const char* BEEP_NAMES[] = {"Off", "Quiet", "Loud"};
     const char* AUTOB_NAMES[] = {"Off", "On", "On (rev)"};
     const char* presetNames[NUM_PRESETS];
@@ -205,7 +203,6 @@ namespace {
     Item items[] = {
         {"Auto-calibrate", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_CALIB, ""},
         {"Threshold", T_FLOAT, &Store::s.vibThresh, 0.02f, 20.0f, 0, nullptr, 0, A_NONE, ""},
-        {"Sensor", T_ENUM, &Store::s.vibSource, 0, 2, 1, SRC_NAMES, 3, A_NONE, ""},
         {"Pump filter", T_ENUM, &Store::s.pumpFilter, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"Filter min", T_FLOAT, &Store::s.pumpRatioMin, 0.05f, 0.9f, 0.05f, nullptr, 0, A_NONE, ""},
         {"Start delay", T_U16, &Store::s.startDebounceMs, 0, 5000, 250, nullptr, 0, A_NONE, " ms"},
@@ -242,7 +239,7 @@ namespace {
         {"Restart", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_RESTART, ""},
     };
     const int NUM_ITEMS = sizeof(items) / sizeof(items[0]);
-    const int IDX_TARGET = 10, IDX_GREEN = 11, IDX_ORANGE = 12;
+    const int IDX_TARGET = 9, IDX_GREEN = 10, IDX_ORANGE = 11;
 
     void refreshPresetItems() {
         for(int i = 0; i < NUM_PRESETS; i++) presetNames[i] = Store::s.presets[i].name;
@@ -641,7 +638,7 @@ namespace {
         spr.setTextDatum(BL_DATUM);
         if(!Imu::present()) {
             spr.setTextColor(p.red, p.bg);
-            snprintf(b, sizeof(b), "No vibration sensor (%s)", Imu::sourceName());
+            strcpy(b, "No vibration sensor (check GY-521 on CN1)");
             spr.drawString(b, 10, CONTENT_H - 2, 2);
         } else if(Net::apMode()) {
             spr.setTextColor(p.accent, p.bg);
@@ -881,8 +878,6 @@ namespace {
             snprintf(b, sizeof(b), "now %.2f   pump share %.0f%%", w.level, w.pumpRatio * 100);
         } else if(it.ptr == &Store::s.autoBright) {
             snprintf(b, sizeof(b), "light sensor %d", Extras::ldrRaw());
-        } else if(it.ptr == &Store::s.vibSource) {
-            snprintf(b, sizeof(b), "in use: %s (restarts on leaving Setup)", Imu::sourceName());
         } else if(it.ptr == &Store::s.panel || it.ptr == &Store::s.invert) {
             strcpy(b, "pick what makes the colours look right");
         }
@@ -1048,12 +1043,6 @@ namespace {
             Store::save();
             setupDirty = false;
             Extras::beep(Extras::B_SAVED);
-            if(restartNeeded) {
-                showToast("Restarting...", 1500);
-                render();
-                delay(1200);
-                ESP.restart();
-            }
             showToast("Saved");
         }
         Imu::setPumpHz(Store::s.pumpHz);
@@ -1075,7 +1064,6 @@ namespace {
         }
         if(it.ptr == &Store::s.preset) refreshPresetItems();
         if(it.ptr == &Store::s.pumpHz) Imu::setPumpHz(Store::s.pumpHz);
-        if(it.ptr == &Store::s.vibSource) restartNeeded = true;
     }
 
     void stepItem(int dir) {

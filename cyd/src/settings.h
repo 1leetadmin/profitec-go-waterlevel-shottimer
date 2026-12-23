@@ -36,7 +36,7 @@ struct Settings {
     uint8_t sleepMin;
     uint8_t splash;
     // CYD extras
-    uint8_t vibSource;       // 0 auto, 1 GY-521, 2 sensor node (needs restart)
+    uint8_t reserved1;       // unused (kept so saved settings stay valid)
     uint8_t led;             // RGB status LED on/off
     uint8_t ledBright;       // percent
     uint8_t beep;            // 0 off, 1 quiet, 2 loud

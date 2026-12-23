@@ -7,7 +7,6 @@ https://github.com/1leetadmin/profitec-go-waterlevel-shottimer/releases
 |---|---|
 | `e61-shottimer-cyd-full.bin` | first flash over USB (address 0x0) |
 | `e61-shottimer-cyd-ota.bin` | later updates over Wi-Fi |
-| `e61-cyd-sensor-node.uf2` | the RP2040 sensor node (option B only) |
 
 ## First time: USB, in the browser
 
@@ -35,23 +34,12 @@ Web page (http://e61timer.local or the IP on the Wi-Fi tab), **System**,
 **Firmware update**, choose `e61-shottimer-cyd-ota.bin`. The screen shows the
 progress; don't unplug until it restarts.
 
-## RP2040 sensor node (only for wiring option B)
-
-1. Unplug the round RP2040-LCD-1.28 board.
-2. Hold its **BOOT** button and plug it into the PC. A drive called
-   **RPI-RP2** appears.
-3. Drag `e61-cyd-sensor-node.uf2` onto that drive. The board restarts by
-   itself; the dead screen stays off.
-4. Optional check: open its USB serial port at 115200 baud. Every 2 s it
-   prints `sensor node: IMU OK, ... frames sent`. Type `v` to see live
-   vibration numbers (tap the board and they jump).
-
-This replaces the shot-timer firmware on that board. To go back, flash the old
-`e61-shottimer.uf2` the same way.
-
 ## Building it yourself
 
 ```
-cd cyd && pio run -e cyd             # CYD timer
-cd cyd/sensor-node && pio run -e node   # RP2040 sensor node
+cd cyd && pio run -e cyd
+tools/merge_bin.sh "python -m esptool" e61-shottimer-cyd-full.bin   # one file for 0x0
 ```
+
+GitHub builds every push to a `feat/cyd...` branch and publishes it as a
+`cyd-r<N>` pre-release (workflow `.github/workflows/build-cyd.yml`).
