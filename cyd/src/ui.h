@@ -14,5 +14,6 @@ namespace Ui {
     void startTouchCalibration();
     uint32_t warmupLeftS();  // seconds until READY (0 = ready/off)
     uint32_t onSinceS();
+    void restart();               // restart, keeping the warm-up time
     void renderNow();        // draw a frame now (used during wireless updates)
 }

@@ -157,4 +157,9 @@ namespace Store {
     void setWifi(const String& ssid, const String& pass);
     void clearWifi();
     void factoryReset();
+    // keep green <= orange; "keepOrange" says which of the two was just changed
+    void fixZones(Preset& p, bool keepOrange = false);
+    // warm-up time carried over a restart we asked for (update, settings)
+    void saveWarm(uint32_t onS);
+    uint32_t takeWarm();     // 0 after a power cut; can be read once
 }

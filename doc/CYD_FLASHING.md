@@ -34,6 +34,14 @@ Web page (http://e61timer.local or the IP on the Wi-Fi tab), **System**,
 **Firmware update**, choose `e61-shottimer-cyd-ota.bin`. The screen shows the
 progress; don't unplug until it restarts.
 
+The browser asks for a user name and password first: user `admin`, password as
+shown on the timer's **Wi-Fi** tab (or your own web password, if you set one).
+Firmware for another board, and the `-full.bin` file, are refused and the timer
+keeps running its current firmware. Updating this way keeps all settings.
+
+Flashing `-full.bin` over USB erases the settings, touch calibration and shot
+log. Download a backup first (web page, **System**).
+
 ## Building it yourself
 
 ```

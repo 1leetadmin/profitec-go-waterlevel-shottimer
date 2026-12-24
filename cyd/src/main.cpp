@@ -85,7 +85,7 @@ namespace {
             Store::setWifi(ssid, pw);
             Serial.println("Saved, restarting");
             delay(300);
-            ESP.restart();
+            Ui::restart();
         } else if(verb == "hotspot") Net::startSetupHotspot();
         else if(verb == "rotation") {
             Store::s.rotation = constrain(arg.toInt(), 0, 1);
@@ -106,8 +106,8 @@ namespace {
             Shot::clearHistory();
             Serial.println("Erased, restarting");
             delay(300);
-            ESP.restart();
-        } else if(verb == "restart") ESP.restart();
+            Ui::restart();
+        } else if(verb == "restart") Ui::restart();
         else Serial.println("Unknown command, type help");
     }
 

@@ -249,9 +249,13 @@ function saveSettings(){const d={};new FormData($("setf")).forEach((v,k)=>{if((k
 function saveRecipes(){const d={preset:$("preset").value};$("presets").querySelectorAll("input").forEach(e=>d[e.dataset.k]=e.value);post("/api/settings",d).then(()=>{alert("Saved");loadSettings()})}
 function saveBean(){post("/api/settings",{bean:$("bean").value,grind:$("grind").value}).then(()=>alert("Saved"))}
 function clearHist(){if(confirm("Delete all shot history?"))post("/api/history/clear",{}).then(loadHist)}
-async function scan(){$("nets").textContent="Scanning...";const n=await (await fetch("/api/scan")).json();$("nets").textContent="";
+async function scan(){$("nets").textContent="Scanning...";let n;
+ for(let i=0;i<20;i++){try{const r=await fetch("/api/scan");if(r.status==200){n=await r.json();break}}catch(e){}await new Promise(r=>setTimeout(r,700))}
+ $("nets").textContent=n&&n.length?"":"No networks found. Try again, or type the name below.";if(!n)return;
  n.forEach(w=>{const b=document.createElement("button");b.className="b w";b.textContent=w.ssid+" ("+w.rssi+")";b.onclick=()=>$("ssid").value=w.ssid;$("nets").appendChild(b)})}
-function upload(){const f=$("fw").files[0];if(!f)return;const fd=new FormData();fd.append("update",f,f.name);
+async function upload(){const f=$("fw").files[0];if(!f)return;
+ try{if(!(await fetch("/api/admin-check")).ok)throw 0}catch(e){$("upmsg").textContent="Password needed: user admin, password on the timer's Wi-Fi tab (or the web password you set).";return}
+ const fd=new FormData();fd.append("update",f,f.name);
  const x=new XMLHttpRequest();x.open("POST","/update");x.upload.onprogress=e=>$("upmsg").textContent="Uploading "+Math.round(e.loaded*100/e.total)+"%";
  x.onload=()=>$("upmsg").textContent=x.status==200?"Done, the timer restarts. Reload this page in 20 s.":"Failed: "+x.responseText;x.send(fd)}
 show("live");poll();setInterval(()=>{if(cur=="live"||cur=="svc"||cur=="set")poll()},1000);

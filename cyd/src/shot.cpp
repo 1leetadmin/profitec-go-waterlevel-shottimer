@@ -352,7 +352,12 @@ State state() { return st; }
 
 float elapsedS() {
     if(st == RESULT) return finalS;
-    if(st == RUNNING || st == ARMING) return (millis() - firstVibMs) / 1000.0f;
+    if(st == RUNNING || st == ARMING) {
+        // pump stopped: hold the number while the stop delay runs out, so it
+        // doesn't count on and then jump back to the real time
+        if(!manualRun && !pumpNow && millis() - lastVibMs > 250) return (lastVibMs - firstVibMs) / 1000.0f;
+        return (millis() - firstVibMs) / 1000.0f;
+    }
     return 0;
 }
 

@@ -120,6 +120,20 @@ every 100 ms into "how much is the machine shaking" (largest per-axis standard
 deviation, m/s^2) and "how much of that is at 50/100 Hz" (the vibe pump's own
 rhythm).
 
+## Safety and small fixes after cyd-r5
+
+* Wi-Fi updates, backup, restore and changing a password always need a password.
+* Wi-Fi updates check that the file is for the CYD.
+* The screen flashes from 25 s by default (**Setup > Alert at**, 0 = off). It
+  is one setting for every recipe, so Lungo flashes from 25 s too.
+* The number holds still when the pump stops, instead of running on for the
+  stop delay and jumping back.
+* The warm-up timer carries on after a restart or update (not a power cut).
+* "Green until" can't end up later than "Orange until".
+* Searching for Wi-Fi networks no longer freezes the timer.
+
+PC tests of the shot logic (no board needed): `cyd/hosttest/run.sh`.
+
 ## USB serial console
 
 115200 baud. `help`, `status` (GY-521, light sensor, free memory), `vib on`,

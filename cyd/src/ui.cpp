@@ -102,6 +102,7 @@ namespace {
     uint32_t toastUntil = 0;
     char toast[48] = "";
     uint32_t bootMs = 0;
+    uint32_t warmCarryS = 0;       // time on before a restart we asked for
     bool readyNotified = false;
     bool swallowTouch = false;     // the touch that woke the screen does nothing else
 
@@ -1321,6 +1322,7 @@ namespace {
             line(Net::ssid(), p.fg, 2);
             line("Open in a browser:", p.dim, 2);
             line("http://" + Net::ip() + "   or   http://" + Store::hostName() + ".local", p.fg, 2);
+            if(!Store::s.webPass[0]) line(String("For updates:  admin  /  ") + Store::s.apPass, p.dim, 2);
             button(R_HOTSPOT, "Start setup hotspot", p.button, p.fg);
         } else {
             line(Store::wifiSsid().length() ? "Connecting..." : "Not set up", p.orange, 4);
@@ -1610,6 +1612,9 @@ namespace {
             setupPanel();
         }
         if(it.ptr == &Store::s.preset) refreshPresetItems();
+        Preset& pr = Store::s.presets[Store::s.preset];
+        if(it.ptr == &pr.greenEndS) Store::fixZones(pr);
+        if(it.ptr == &pr.orangeEndS) Store::fixZones(pr, true);
         if(it.ptr == &Store::s.pumpHz) Imu::setPumpHz(Store::s.pumpHz);
         if(it.ptr == &uiProfile) { Store::switchProfile(uiProfile); refreshPresetItems(); }
         if(it.ptr == &uiBag) Store::s.activeBag = uiBag ? uiBag - 1 : 255;
@@ -1654,7 +1659,7 @@ namespace {
             case A_CLEARDRIFT: Shot::clearDrift(); Store::save(); showToast("Drift reset"); break;
             case A_RESTART:
                 leaveSetup();
-                ESP.restart();
+                Ui::restart();
                 break;
             default: break;
         }
@@ -1953,6 +1958,9 @@ namespace Ui {
 
 void begin() {
     bootMs = millis();
+    warmCarryS = Store::takeWarm();
+    // already warm before the restart: no second "ready" beep and message
+    readyNotified = warmCarryS > 0 && Ui::warmupLeftS() == 0;
     lastWake = millis();
     ledcAttachChannel(PIN_TFT_BL, 5000, 8, CH_BL);
     setBacklight(0);
@@ -2099,11 +2107,16 @@ void startTouchCalibration() {
 uint32_t warmupLeftS() {
     if(Store::s.warmupMin == 0) return 0;
     uint32_t total = (uint32_t)Store::s.warmupMin * 60;
-    uint32_t on = (millis() - bootMs) / 1000;
+    uint32_t on = onSinceS();
     return on >= total ? 0 : total - on;
 }
 
-uint32_t onSinceS() { return (millis() - bootMs) / 1000; }
+uint32_t onSinceS() { return warmCarryS + (millis() - bootMs) / 1000; }
+
+void restart() {
+    Store::saveWarm(onSinceS());
+    ESP.restart();
+}
 
 void renderNow() {
     setBacklight(Store::s.brightness);

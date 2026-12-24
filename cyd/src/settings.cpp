@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <esp_random.h>
 #include <esp_mac.h>
+#include <esp_system.h>
 #include <time.h>
 #include <stddef.h>
 
@@ -145,6 +146,7 @@ void begin() {
         save();
     }
     // sanity
+    for(int i = 0; i < NUM_PRESETS; i++) fixZones(s.presets[i]);
     if(s.preset >= NUM_PRESETS) s.preset = 0;
     if(s.rotation > 1) s.rotation = 0;
     if(s.panel > 2) s.panel = DEF_PANEL;
@@ -171,6 +173,24 @@ void begin() {
     if(s.zoneWindowS > 15) s.zoneWindowS = 3;
     if(!(s.shotLvl >= 0 && s.shotLvl < 100)) { s.shotLvl = 0; s.shotLvlN = 0; }
     if(!(s.refillLvl >= 0 && s.refillLvl < 100)) { s.refillLvl = 0; s.refillLvlN = 0; }
+    // very first start: keep the random hotspot password, or it would be a
+    // different one after every power-up until something else is saved
+    if(savedLen == 0) save();
+}
+
+void fixZones(Preset& p, bool keepOrange) {
+    if(p.orangeEndS >= p.greenEndS) return;
+    if(keepOrange) p.greenEndS = p.orangeEndS;
+    else p.orangeEndS = p.greenEndS;
+}
+
+void saveWarm(uint32_t onS) { prefs.putUInt("warm", onS); }
+
+uint32_t takeWarm() {
+    uint32_t v = prefs.getUInt("warm", 0);
+    if(v) prefs.remove("warm");
+    // only after a restart we asked for: after a power cut the machine cooled too
+    return esp_reset_reason() == ESP_RST_SW ? v : 0;
 }
 
 int zoneOf(float t) {

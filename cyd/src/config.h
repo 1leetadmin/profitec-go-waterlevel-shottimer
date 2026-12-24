@@ -57,7 +57,7 @@
 #define DEF_START_DEBOUNCE_MS 2000
 #define DEF_STOP_DELAY_MS 1000
 #define DEF_FLUSH_UNDER_S 12     // pump runs shorter than this = flush
-#define DEF_ALERT_S 0            // flash the screen from this second (0 = off)
+#define DEF_ALERT_S 25           // flash the screen from this second (0 = off)
 #define SHOT_RESULT_HOLD_MS 15000
 #define SHOT_MAX_S 120
 

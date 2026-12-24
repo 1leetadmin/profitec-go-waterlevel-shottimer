@@ -7,6 +7,7 @@
 #include "webpage.h"
 #include "storage.h"
 #include "mqtt.h"
+#include "fwcheck.h"
 #include <stddef.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -28,6 +29,7 @@ namespace {
     uint32_t staStart = 0;
     bool upd = false;
     bool updBlocked = false;
+    FwCheck fwCheck;
     int updPct = 0;
     bool restartPending = false;
     uint32_t restartAt = 0;
@@ -56,8 +58,25 @@ namespace {
     }
 
     // ---------- helpers ----------
+    // Someone on the timer's own hotspot already typed its password. (Someone
+    // on the home Wi-Fi while the hotspot is up did not.)
+    bool viaHotspot() { return ap && server.client().localIP() == WiFi.softAPIP(); }
+
+    // Firmware, backups and passwords always need a password: yours if you set
+    // one, otherwise the timer's own (shown on its Wi-Fi tab).
+    bool adminAuthed() {
+        if(viaHotspot()) return true;
+        return server.authenticate("admin", Store::s.webPass[0] ? Store::s.webPass : Store::s.apPass);
+    }
+
+    bool adminOk() {
+        if(adminAuthed()) return true;
+        server.requestAuthentication();
+        return false;
+    }
+
     bool authOk() {
-        if(!Store::s.webPass[0] || ap) return true;
+        if(!Store::s.webPass[0] || viaHotspot()) return true;
         if(server.authenticate("admin", Store::s.webPass)) return true;
         server.requestAuthentication();
         return false;
@@ -351,6 +370,8 @@ namespace {
 
     void handlePostSettings() {
         if(!authOk()) return;
+        // changing a password needs one, or it would be a way round the lock
+        if((server.arg("webPass").length() || server.arg("apPass").length()) && !adminOk()) return;
         Settings& s = Store::s;
         argNum("vibThresh", s.vibThresh, 0.02f, 20.0f);
         argNum("startDebounceMs", s.startDebounceMs, 0, 5000);
@@ -404,6 +425,7 @@ namespace {
             snprintf(k, sizeof(k), "p%dTarget", i); argNum(k, p.targetS, 10, 60);
             snprintf(k, sizeof(k), "p%dGreen", i); argNum(k, p.greenEndS, 0, 60);
             snprintf(k, sizeof(k), "p%dOrange", i); argNum(k, p.orangeEndS, 0, 60);
+            Store::fixZones(p);
         }
         argNum("stopPct", s.stopPct, 30, 100);
         argNum("driftWarn", s.driftWarn, 0, 1);
@@ -481,7 +503,14 @@ namespace {
     }
 
     void handleScan() {
-        int n = WiFi.scanNetworks();
+        // in the background: a scan takes seconds and would freeze the timer
+        int n = WiFi.scanComplete();
+        if(n < 0) {
+            if(n != WIFI_SCAN_RUNNING) WiFi.scanNetworks(true);
+            server.sendHeader("Cache-Control", "no-store");
+            server.send(202, "application/json", "{\"scanning\":true}");
+            return;
+        }
         String j = "[";
         for(int i = 0; i < n && i < 20; i++) {
             if(i) j += ",";
@@ -522,9 +551,14 @@ namespace {
             server.send(409, "text/plain", "A shot is running. Try again when it has finished.");
             return;
         }
-        bool ok = !Update.hasError() && Update.isFinished();
+        FwCheck::Result fr = fwCheck.result();
+        bool ok = fr == FwCheck::OK && !Update.hasError() && Update.isFinished();
         server.sendHeader("Connection", "close");
-        server.send(ok ? 200 : 500, "text/plain", ok ? "OK, restarting" : (Update.hasError() ? Update.errorString() : "No firmware received"));
+        String msg = "OK, restarting";
+        if(fr != FwCheck::OK) msg = FwCheck::message(fr);
+        else if(!ok) msg = Update.hasError() ? Update.errorString() : "Update failed";
+        server.send(ok ? 200 : 500, "text/plain", msg);
+        fwCheck.reset();
         upd = false;
         if(ok) {
             restartPending = true;
@@ -536,7 +570,8 @@ namespace {
         HTTPUpload& u = server.upload();
         if(u.status == UPLOAD_FILE_START) {
             updBlocked = false;
-            if(Store::s.webPass[0] && !ap && !server.authenticate("admin", Store::s.webPass)) {
+            fwCheck.reset();
+            if(!adminAuthed()) {
                 return;   // handleUpdateDone answers 401 below via Update error
             }
             Shot::State ss = Shot::state();
@@ -551,6 +586,8 @@ namespace {
             if(!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) Update.printError(Serial);
         } else if(u.status == UPLOAD_FILE_WRITE) {
             if(!upd) return;
+            fwCheck.feed(u.buf, u.currentSize);
+            if(!fwCheck.startsLikeApp()) return;   // refused at the end
             if(Update.write(u.buf, u.currentSize) != u.currentSize) Update.printError(Serial);
             size_t total = server.clientContentLength();
             if(total) updPct = constrain((int)(100.0 * u.totalSize / total), 0, 100);
@@ -558,7 +595,10 @@ namespace {
             if(millis() - lastDraw > 300) { lastDraw = millis(); Ui::renderNow(); }
         } else if(u.status == UPLOAD_FILE_END) {
             if(!upd) return;
-            if(Update.end(true)) {
+            if(fwCheck.result() != FwCheck::OK) {
+                Update.abort();      // the running firmware stays as it is
+                Serial.printf("Update refused: %s\r\n", FwCheck::message(fwCheck.result()));
+            } else if(Update.end(true)) {
                 updPct = 100;
                 Serial.printf("Update OK: %u bytes\r\n", u.totalSize);
             } else {
@@ -571,7 +611,7 @@ namespace {
     }
 
     void handleUpdateDoneAuth() {
-        if(Store::s.webPass[0] && !ap && !server.authenticate("admin", Store::s.webPass)) {
+        if(!adminAuthed()) {
             server.requestAuthentication();
             return;
         }
@@ -621,7 +661,7 @@ namespace {
     }
 
     void handleBackup() {
-        if(!authOk()) return;
+        if(!adminOk()) return;      // holds the saved passwords
         String j = "{\"kind\":\"e61-cyd-backup\",\"fw\":\"" FW_VERSION "\",\"machine\":\"";
         j += jsonEscape(Store::machineName());
         j += "\",\"settings\":\"";
@@ -639,7 +679,7 @@ namespace {
     }
 
     void handleRestore() {
-        if(!authOk()) return;
+        if(!adminOk()) return;
         String body = server.arg("plain");
         if(jsonGet(body, "kind") != "e61-cyd-backup") { server.send(400, "text/plain", "Not a timer backup file"); return; }
         Shot::State ss = Shot::state();
@@ -724,7 +764,15 @@ namespace {
         f.close();
     }
 
+    // the page asks this before sending a file, so the browser shows its
+    // password box first instead of after a 1.5 MB upload
+    void handleAdminCheck() {
+        if(!adminOk()) return;
+        server.send(200, "application/json", "{\"ok\":true}");
+    }
+
     void startServer() {
+        server.on("/api/admin-check", HTTP_GET, handleAdminCheck);
         server.on("/", HTTP_GET, handleRoot);
         server.on("/api/status", HTTP_GET, handleStatus);
         server.on("/api/history", HTTP_GET, handleHistory);
@@ -812,7 +860,7 @@ void loop() {
         }
     }
 
-    if(restartPending && (int32_t)(millis() - restartAt) > 0) ESP.restart();
+    if(restartPending && (int32_t)(millis() - restartAt) > 0) Ui::restart();
 }
 
 bool connected() { return WiFi.status() == WL_CONNECTED; }
