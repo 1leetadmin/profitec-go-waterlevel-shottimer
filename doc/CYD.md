@@ -7,6 +7,7 @@ vibration sensor on its CN1 plug. Nothing else to wire.
 * Code: `cyd/` (its own PlatformIO project, env `cyd`). The `esp32/` (ST7735)
   and RP2040 builds are untouched.
 * Wiring: `doc/CYD_WIRING.md`. Flashing: `doc/CYD_FLASHING.md`.
+  Fitting it to the machine (Rocket and VBM): `doc/CYD_INSTALL.md`.
 * Releases: GitHub releases tagged `cyd-r<N>` (pre-releases, never "latest").
 
 **Status: everything compiles and CI builds it, but none of it has run on real
@@ -60,15 +61,18 @@ hardware yet.** See "Untested" at the bottom.
 |---|---|---|
 | Home, recipe card | left half = previous recipe, right half = next | |
 | Home, clock | next theme | |
-| Log | arrows scroll, tap a row for its details | drag up/down also scrolls |
-| Service | **Done**, then **Sure?** within 3 s | resets that reminder |
-| Wi-Fi | **Start setup hotspot** | |
-| Setup | tap a row to change it | |
+| Home, **Start** | starts the timer by hand | runs until you tap **Stop** |
+| Home, **Cool** | cooling-flush timer | counts from when the pump starts |
+| During a shot | anywhere = **first drip**, **Stop** = end it now | |
+| After a shot | **Sour / Good / Bitter**, **Weight**, **Make flush**, **Delete**, **Done** | stays until a tap or the next shot |
+| Log | arrows scroll, tap a row, **Open** = graph and details | drag up/down also scrolls |
+| Service | **Done**, then **Sure?** within 3 s; **Guide** = backflush guide | |
+| Wi-Fi | **Start setup hotspot** | shows the hotspot name and password |
+| Setup | tap a row to change it; **Show** switches Basic / All | |
 
 Changing a setting opens a big **-** / **+** screen (hold to repeat), **OK** to
 go back. Settings are saved when you leave the Setup tab, or after a minute
-without touching. During a shot the timer fills the screen; after the shot the
-result stays 15 s, a tap closes it.
+without touching.
 
 ## First start
 
@@ -81,8 +85,12 @@ result stays 15 s, a tap closes it.
    ST7789 panel: try **ST7789** first (default), then **ST7789 alt**; boards
    with one micro-USB port have an **ILI9341**. **Invert colours** and **Swap
    red/blue** fine-tune it.
-3. Mount the sensor, then Setup > **Auto-calibrate**: hands off for 6 s, then
-   flush the group about 5 s, then **Save**.
+3. Setup > **Machine**: pick Rocket or VBM (names can be changed on the web
+   page). Each machine keeps its own calibration.
+4. Mount the sensor (`doc/CYD_INSTALL.md`; use Setup > **Signal meter** to
+   find the best spot), then Setup > **Auto-calibrate**: hands off 6 s, run
+   the grinder if it is near (or **Skip**), then three short flushes, then
+   **Save**.
 
 ## Changes in cyd-r4 (fixes 1 to 6)
 
@@ -113,6 +121,76 @@ result stays 15 s, a tap closes it.
    refill that vibrates just like a shot will still be logged as a shot, so
    check the Log now and then. **Delete** removes a wrong entry.
 
+## New in cyd-r5: the 50 improvements
+
+One firmware for both machines. Each timer is set to its machine (Setup >
+**Machine**), and then calls itself after it: hotspot **E61-Rocket-XXXX**,
+address **http://e61-rocket.local** (VBM: e61-vbm), so two timers on one
+Wi-Fi don't clash. The XXXX is the end of the board's serial number.
+
+Detection
+* **Per-machine calibration** (23): threshold, pump filter, learned shot and
+  refill levels and drift baseline are kept per machine.
+* **Calibration wizard** (24, 25): quiet, then the grinder (optional), then
+  three pump runs. It uses the weakest run, tells you if the runs differ a lot
+  (sensor loose), sets the threshold above the grinder, and switches the 50 Hz
+  pump filter on if the grinder is as strong as the pump.
+* **Separate start and stop levels** (26): a shot starts above the threshold
+  and only ends below **Stop at** (70 % of it), so it doesn't flicker.
+* **Signal meter** (27, 8): Setup > Signal meter, live bar, peak and a 10 s
+  graph, plus "pump/quiet x" (bigger = better spot). Use it while trying
+  sensor positions.
+* **Manual Start / Stop** (28) on Home and the shot screen.
+* **First drip** (29): tap the screen when the first drop falls.
+* **Drift warning** (30): if three shots in a row vibrate 35 % differently
+  from usual, Home says "Pump feels different: check sensor". Re-calibrating
+  or Setup > Reset drift clears it.
+* **Raw vibration recorded** (31): every run is recorded (10 values a second).
+
+Screen
+* **Huge digits** (32), **Count down** (33), **Beep before** the target (34,
+  default 3 s), result kept **until a tap or the next shot** (35, flushes go
+  after 5 s; **Keep result** sets a time instead).
+* After a shot (36 to 39): **Make flush**, **Delete**, **Sour / Good /
+  Bitter**, **Weight** (shows the ratio), and a grind hint: sour or fast =
+  finer, bitter or slow = coarser, sour and slow = check dose/puck prep,
+  bitter and fast = check for channeling.
+* **Cooling flush** (40) and **Backflush guide** (41, Service > Guide; counts
+  the on/off cycles with beeps, detection paused, marks the backflush done).
+* **Setup Basic / All** (42).
+
+Data and reliability
+* **Backup / restore** (43): web page > System. One file with settings, both
+  machines' calibrations, recipes, beans, counters and the shot log. Restore
+  it onto the second timer to copy everything, then pick its machine. Touch
+  calibration and hotspot password stay per board.
+* **microSD** (44, 45): with a card in the CYD's slot, every shot goes into
+  `e61/shots.csv` and each run's graph into `e61/runs/<n>.csv`. Without a
+  card the last ~20 graphs are kept on the board. Log > Open and the web
+  History show the graph.
+* **Beans** (46): web page > Beans: 6 bags with roaster, roast date, size.
+  Pick the bag on the web or Setup > Bean bag; shots get the bean and days off
+  roast, and the dose used is counted ("about 12 shots left").
+* **Hotspot password** (47): random 8 characters per timer, shown on the
+  Wi-Fi tab; change it on the web page.
+* **No update during a shot** (48): the upload is refused while a shot runs.
+* **Automatic rollback** (49): new firmware must run for 60 s; if it crashes
+  or hangs before that, the next restart goes back to the previous version.
+* **Home Assistant** (50): web page > Settings > Home Assistant (MQTT). With
+  the MQTT integration in Home Assistant (e.g. the Mosquitto add-on) the timer
+  appears as a device: state, live shot time, last shot, score, taste, shots
+  today and total, average, vibration, warmed up, service due, drift.
+
+### Bluetooth (checked, not built)
+
+The firmware now uses 77 % of the app space and the screen buffer alone takes
+75 KB of RAM. Bluetooth would need about 250 KB more flash (NimBLE) and
+40 to 50 KB of RAM next to Wi-Fi, the screen and the ntfy TLS connection. It
+could just about fit with the lighter NimBLE stack, but RAM would be tight
+enough to risk crashes during a shot, so it is left out. The useful reason to
+add it would be reading a Bluetooth scale for the weight; for now the weight
+is typed in after the shot. Home Assistant goes over Wi-Fi (MQTT) instead.
+
 ## How a shot is detected
 
 Exactly as in the ESP32 build: 500 accelerometer samples a second, worked out
@@ -122,7 +200,8 @@ rhythm).
 
 ## USB serial console
 
-115200 baud. `help`, `status` (GY-521, light sensor, free memory), `vib on`,
+115200 baud. `help`, `status` (GY-521, light sensor, free memory, machine,
+hotspot name and password, storage, MQTT), `vib on`,
 `thresh 0.4`, `panel 0-2`, `invert 0|1`, `rotation 0|1`, `touchcal`, `beep`,
 `wifi <name> <password>`, `factory`.
 
@@ -142,3 +221,11 @@ most likely to need a tweak:
   doesn't answer.
 * **Threshold**: depends on where the sensor is mounted, so run
   Auto-calibrate once it's fixed in place.
+* **Touch (cyd-r5)**: the touch chip is now read in software so the microSD
+  card can use the SPI unit. Same readings as before, but if touch stops
+  working after the update, that's the first suspect.
+* **microSD**: card detection and writing (FAT32 cards up to 32 GB).
+* **Home Assistant**: discovery tested only against the MQTT discovery format,
+  not a live Home Assistant.
+* **Rollback**: relies on the bootloader's rollback support (it is switched
+  on in the framework), never tried with a bad update.

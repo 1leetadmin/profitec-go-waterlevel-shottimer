@@ -41,22 +41,30 @@ differ from batch to batch.
 
 ## Speaker (optional)
 
-Any small 8 ohm speaker (0.5 to 2 W, for example a 28 mm or 40 mm round one)
+Any small 8 ohm speaker (0.5 to 1 W; the printed case fits a 20 mm round one)
 on the 2-pin socket marked **SPEAK** (JST 1.25 mm). Polarity doesn't matter.
 Setup > Beeps, Test beep.
+
+## microSD card (optional)
+
+Any FAT32 microSD card (up to 32 GB) in the slot on the back. The timer then
+writes `e61/shots.csv` and a graph per run in `e61/runs/`. Settings > microSD
+log turns it off.
 
 ## Power
 
 The CYD needs 5 V through either USB socket (micro-USB or USB-C), 1 A is
-plenty. If the timer runs off a USB supply inside the machine, keep it away
-from the steam and hot water lines.
+plenty. Use a separate USB phone charger in a wall socket, not a supply inside
+the machine, and a USB cable routed away from the steam wand, boiler and drip
+tray. See `doc/CYD_INSTALL.md`.
 
 ## Pins used on the board (for reference)
 
 | Function | GPIO |
 |---|---|
 | Screen (HSPI) | SCK 14, MOSI 13, MISO 12, CS 15, DC 2, backlight 21 |
-| Touch XPT2046 | CLK 25, MOSI 32, MISO 39, CS 33, IRQ 36 |
+| Touch XPT2046 (read in software) | CLK 25, MOSI 32, MISO 39, CS 33, IRQ 36 |
+| microSD (VSPI) | SCK 18, MISO 19, MOSI 23, CS 5 |
 | RGB LED (on = LOW) | red 4, green 16, blue 17 |
 | Speaker amplifier | 26 |
 | Light sensor | 34 |
