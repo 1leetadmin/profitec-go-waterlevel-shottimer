@@ -21,4 +21,5 @@ namespace Imu {
     VibWindow peek();
     void setPumpHz(uint8_t hz);
     uint32_t errorCount();
+    uint32_t resetCount();      // times the sensor had to be set up again
 }

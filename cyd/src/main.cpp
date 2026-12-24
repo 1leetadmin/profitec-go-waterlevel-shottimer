@@ -38,8 +38,8 @@ namespace {
 
     void status() {
         VibWindow w = Imu::peek();
-        Serial.printf("fw %s, GY-521 %s (WHO_AM_I 0x%02X, errors %lu)\r\n", FW_VERSION,
-            Imu::present() ? "OK" : "MISSING", Imu::whoAmI(), (unsigned long)Imu::errorCount());
+        Serial.printf("fw %s, GY-521 %s (WHO_AM_I 0x%02X, errors %lu, re-setups %lu)\r\n", FW_VERSION,
+            Imu::present() ? "OK" : "MISSING", Imu::whoAmI(), (unsigned long)Imu::errorCount(), (unsigned long)Imu::resetCount());
         Serial.printf("light sensor %d, free heap %lu\r\n", Extras::ldrRaw(), (unsigned long)ESP.getFreeHeap());
         Serial.printf("vibration %.3f (threshold %.2f), pump share %.0f%%\r\n",
             w.level, Store::s.vibThresh, w.pumpRatio * 100);

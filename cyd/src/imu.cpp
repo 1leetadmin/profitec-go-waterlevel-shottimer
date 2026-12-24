@@ -127,6 +127,34 @@ namespace {
         }
     }
 
+    volatile uint32_t resets = 0;
+    volatile bool frozen = false;
+
+    // Health check, once a second. After a brief power dip the MPU6050 comes
+    // back in sleep mode with default settings: reads still succeed but the
+    // numbers stop changing. Catch that and set it up again.
+    void healthCheck(const int16_t v[3]) {
+        static int16_t prev[3] = {0, 0, 0};
+        static uint16_t same = 0;
+        static uint16_t n = 0;
+        bool unchanged = v[0] == prev[0] && v[1] == prev[1] && v[2] == prev[2];
+        memcpy(prev, v, sizeof(prev));
+        same = unchanged ? same + 1 : 0;
+        frozen = same > 250;                      // 0.5 s of identical samples
+        if(++n < IMU_SAMPLE_HZ) return;
+        n = 0;
+        uint8_t pwr = 0, acc = 0;
+        bool asleepOrReset = readRegs(0x6B, &pwr, 1) && readRegs(0x1C, &acc, 1) &&
+                             ((pwr & 0x40) || acc != 0x08);
+        if(asleepOrReset || frozen) {
+            if(probe(addr == ADDR_HI ? ADDR_HI : ADDR_LO) || probe(ADDR_LO) || probe(ADDR_HI)) {
+                configure();
+                resets++;
+                same = 0;
+            }
+        }
+    }
+
     // GY-521: poll the MPU6050 at IMU_SAMPLE_HZ
     void taskI2c(void*) {
         const TickType_t period = pdMS_TO_TICKS(1000 / IMU_SAMPLE_HZ) > 0
@@ -140,10 +168,11 @@ namespace {
                 int16_t v[3];
                 for(int a = 0; a < 3; a++) v[a] = (int16_t)((raw[a * 2] << 8) | raw[a * 2 + 1]);
                 addSample(v);
+                healthCheck(v);
             } else {
                 errors++;
                 consecErr++;
-                if(consecErr % 250 == 0) {          // sensor reset/unplugged
+                if(consecErr % 25 == 0) {           // sensor reset/unplugged
                     if(probe(ADDR_LO) || probe(ADDR_HI)) configure();
                 }
             }
@@ -165,7 +194,8 @@ bool begin() {
     return ok;
 }
 
-bool present() { return ok && consecErr < 50; }
+bool present() { return ok && consecErr < 50 && !frozen; }
+uint32_t resetCount() { return resets; }
 uint8_t whoAmI() { return who; }
 
 bool latest(VibWindow& out, uint32_t& lastSeq) {

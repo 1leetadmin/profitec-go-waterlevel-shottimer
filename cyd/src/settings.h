@@ -59,6 +59,16 @@ struct Settings {
     char webPass[24];        // empty = no password on settings/update
     char bean[32];
     char grind[12];
+    // ---- added in cyd-r4. New fields ALWAYS go at the end: older saved
+    // settings are loaded as a prefix, so nothing is lost on an update. ----
+    uint8_t zoneStyle;       // 0 = around the target, 1 = fixed (green/orange until)
+    uint8_t zoneWindowS;     // "around the target": orange from target - this
+    uint8_t maxShotS;        // longer pump runs are boiler refills, not shots (0 = off)
+    uint8_t learnRefill;     // learn shot vs refill vibration from your corrections
+    float shotLvl;           // learned average vibration of real shots
+    float refillLvl;         // learned average vibration of refills / flushes > flushUnderS
+    uint16_t shotLvlN;
+    uint16_t refillLvlN;
 };
 
 struct Counters {
@@ -80,6 +90,10 @@ namespace Store {
     void saveCounters();
     void defaults();
     const Preset& preset();
+    // colour zone for a running time: 0 green, 1 orange, 2 red
+    int zoneOf(float t);
+    // colour for a finished shot: 0 on target, 1 a bit off, 2 well off
+    int resultZoneOf(float t);
     // Wi-Fi credentials live apart from the settings blob
     String wifiSsid();
     String wifiPass();

@@ -84,6 +84,35 @@ result stays 15 s, a tap closes it.
 3. Mount the sensor, then Setup > **Auto-calibrate**: hands off for 6 s, then
    flush the group about 5 s, then **Save**.
 
+## Changes in cyd-r4 (fixes 1 to 6)
+
+1. **Colour zones follow the target.** New default "Around the target":
+   while running, green until 3 s before the target, orange from 3 s before
+   to 3 s after (the "stop now" window), red only after that. Finished shots
+   are coloured by how close they were: green within 3 s of the target, orange
+   within 6 s, red further off. Your old fixed zones (green to 20 s, orange to
+   25 s) are still there: Setup > **Zone style > Fixed**. **Zone window**
+   changes the 3 s.
+2. **The timer shows straight away** when the pump starts, counting from the
+   first vibration. If it was only a knock it disappears again after the
+   start delay.
+3. **Sensor drop-out**: if the GY-521 stops sending mid-shot, the shot is
+   closed (with a "Sensor lost" message and a beep) instead of counting on.
+4. **Sensor wake-up**: once a second the timer checks that the GY-521 is
+   still awake and set up; after a power dip it is set up again by itself.
+   `status` on the USB console shows how often that happened.
+5. **Settings survive updates**: new settings are added at the end and older
+   saved settings load into the start, so an update keeps your threshold,
+   touch calibration and Wi-Fi.
+6. **Boiler refills vs shots**: runs over 60 s count as refills
+   (Setup > **Refill over**). Shorter refills can't be told apart by length
+   alone, so after each run you can tap **Make flush** / **Make shot** (also
+   in the Log), and with **Learn refills** on the timer learns the vibration
+   of your refills from those corrections: after two corrected refills and
+   three shots it starts sorting them by itself. This is a best guess: a
+   refill that vibrates just like a shot will still be logged as a shot, so
+   check the Log now and then. **Delete** removes a wrong entry.
+
 ## How a shot is detected
 
 Exactly as in the ESP32 build: 500 accelerometer samples a second, worked out

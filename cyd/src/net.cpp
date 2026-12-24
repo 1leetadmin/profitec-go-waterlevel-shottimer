@@ -229,6 +229,10 @@ namespace {
         num("sleepMin", s.sleepMin, 0);
         num("splash", s.splash, 0);
         num("led", s.led, 0);
+        num("zoneStyle", s.zoneStyle, 0);
+        num("zoneWindowS", s.zoneWindowS, 0);
+        num("maxShotS", s.maxShotS, 0);
+        num("learnRefill", s.learnRefill, 0);
         num("ledBright", s.ledBright, 0);
         num("beep", s.beep, 0);
         num("autoBright", s.autoBright, 0);
@@ -294,6 +298,10 @@ namespace {
         argNum("sleepMin", s.sleepMin, 0, 60);
         argNum("splash", s.splash, 0, 1);
         argNum("led", s.led, 0, 1);
+        argNum("zoneStyle", s.zoneStyle, 0, 1);
+        argNum("zoneWindowS", s.zoneWindowS, 1, 10);
+        argNum("maxShotS", s.maxShotS, 0, 120);
+        argNum("learnRefill", s.learnRefill, 0, 1);
         argNum("ledBright", s.ledBright, 5, 100);
         argNum("beep", s.beep, 0, 2);
         argNum("autoBright", s.autoBright, 0, 2);

@@ -17,10 +17,9 @@ namespace {
         ledcWrite(PIN_LED_B, 255 - b);
     }
 
-    void zoneRgb(float t, uint8_t& r, uint8_t& g, uint8_t& b) {
-        const Preset& p = Store::preset();
-        if(t < p.greenEndS) { r = 0; g = 255; b = 0; }
-        else if(t < p.orangeEndS) { r = 255; g = 90; b = 0; }
+    void zoneRgb(int z, uint8_t& r, uint8_t& g, uint8_t& b) {
+        if(z == 0) { r = 0; g = 255; b = 0; }
+        else if(z == 1) { r = 255; g = 90; b = 0; }
         else { r = 255; g = 0; b = 0; }
     }
 
@@ -33,11 +32,11 @@ namespace {
         Shot::State st = Shot::state();
         if(!Store::s.led || Net::updating()) {
             // off (during updates too)
-        } else if(st == Shot::RUNNING) {
-            zoneRgb(Shot::elapsedS(), r, g, b);
+        } else if(st == Shot::RUNNING || st == Shot::ARMING) {
+            zoneRgb(Store::zoneOf(Shot::elapsedS()), r, g, b);
         } else if(st == Shot::RESULT) {
             if(Shot::lastWasFlush()) { r = g = b = 60; }
-            else zoneRgb(Shot::elapsedS(), r, g, b);
+            else zoneRgb(Store::resultZoneOf(Shot::elapsedS()), r, g, b);
         } else if(Ui::calibrating()) {
             b = 255; k *= breathe;
         } else if(Ui::asleep()) {

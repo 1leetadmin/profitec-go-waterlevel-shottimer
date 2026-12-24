@@ -14,6 +14,9 @@ namespace {
     bool finalFlush = false;
     bool pumpNow = false;
     uint32_t lastShotEnd = 0;
+    uint32_t lastWindowMs = 0;
+    bool sensorLost = false;
+    const char* kind = "Shot";
     int sessionShots = 0;
 
     uint8_t traceBuf[TRACE_LEN];
@@ -78,11 +81,38 @@ namespace {
         return (uint8_t)lroundf(0.7f * timeScore + 0.3f * steady);
     }
 
+    // learned shot / refill vibration levels (exponential average)
+    void learn(bool refill, float lvl) {
+        if(!(lvl > 0)) return;
+        float& m = refill ? Store::s.refillLvl : Store::s.shotLvl;
+        uint16_t& n = refill ? Store::s.refillLvlN : Store::s.shotLvlN;
+        m = n == 0 ? lvl : m + (lvl - m) * (n < 5 ? 1.0f / (n + 1) : 0.2f);
+        if(n < 60000) n++;
+        Store::save();
+    }
+
+    // Decide what a finished pump run was. Duration first; for longer runs
+    // also the learned vibration of refills vs shots (only once you have
+    // corrected at least two refills and there are three shots to compare).
+    bool classifyFlush(float t, float avgLvl) {
+        kind = "Shot";
+        if(t < Store::s.flushUnderS) { kind = "Flush"; return true; }
+        if(Store::s.maxShotS && t > Store::s.maxShotS) { kind = "Refill (long run)"; return true; }
+        if(Store::s.learnRefill && Store::s.refillLvlN >= 2 && Store::s.shotLvlN >= 3 && avgLvl > 0) {
+            float dS = fabsf(logf(avgLvl / Store::s.shotLvl));
+            float dR = fabsf(logf(avgLvl / Store::s.refillLvl));
+            if(dR < dS * 0.7f) { kind = "Refill (learned)"; return true; }
+        }
+        return false;
+    }
+
     void finish() {
         float t = (lastVibMs - firstVibMs) / 1000.0f;
         if(t > SHOT_MAX_S) t = SHOT_MAX_S;
         finalS = t;
-        finalFlush = t < Store::s.flushUnderS;
+        float avgLvl = nAll ? sumAll / nAll : 0;
+        finalFlush = classifyFlush(t, avgLvl);
+        if(!finalFlush && Store::s.learnRefill) learn(false, avgLvl);
 
         ShotRecord r;
         memset(&r, 0, sizeof(r));
@@ -155,6 +185,7 @@ void begin() {
 }
 
 bool update(const VibWindow& w) {
+    lastWindowMs = millis();
     bool pump = isPump(w);
     pumpNow = pump;
     bool ended = false;
@@ -198,6 +229,12 @@ bool update(const VibWindow& w) {
 
 void tick() {
     if(st == RESULT && (int32_t)(millis() - resultUntil) > 0) st = IDLE;
+    // Sensor stopped sending in the middle of a run: close it (a shot) or
+    // forget it (still arming), instead of counting forever.
+    if((st == RUNNING || st == ARMING) && millis() - lastWindowMs > 1500) {
+        if(st == RUNNING) { finish(); sensorLost = true; }
+        else st = IDLE;
+    }
     // Start the day-based reminders once the clock is known
     static uint32_t lastCheck = 0;
     if(millis() - lastCheck > 5000 && clockValid()) {
@@ -215,11 +252,77 @@ State state() { return st; }
 
 float elapsedS() {
     if(st == RESULT) return finalS;
-    if(st == RUNNING) return (millis() - firstVibMs) / 1000.0f;
+    if(st == RUNNING || st == ARMING) return (millis() - firstVibMs) / 1000.0f;
     return 0;
 }
 
 bool lastWasFlush() { return finalFlush; }
+const char* lastKind() { return kind; }
+bool takeSensorLost() { bool b = sensorLost; sensorLost = false; return b; }
+
+void setFlush(int i, bool flush) {
+    if(i < 0 || i >= histCount) return;
+    ShotRecord& r = hist[(histHead + HISTORY_LEN - 1 - i) % HISTORY_LEN];
+    if((bool)r.flush == flush) return;
+    r.flush = flush;
+    Counters& c = Store::c;
+    if(flush) {
+        if(c.lifetimeShots) c.lifetimeShots--;
+        if(c.shotsSinceBackflush) c.shotsSinceBackflush--;
+        if(c.shotsSinceDescale) c.shotsSinceDescale--;
+        if(c.shotsSinceGasket) c.shotsSinceGasket--;
+        if(sessionShots) sessionShots--;
+        c.lifetimeFlushes++;
+        r.score = 255;
+        // a long run you call a flush teaches the refill level
+        if(r.durationDs >= Store::s.flushUnderS * 10 && Store::s.learnRefill) learn(true, r.avgVibCenti / 100.0f);
+    } else {
+        if(c.lifetimeFlushes) c.lifetimeFlushes--;
+        c.lifetimeShots++;
+        c.shotsSinceBackflush++;
+        c.shotsSinceDescale++;
+        c.shotsSinceGasket++;
+        sessionShots++;
+        uint8_t steady = r.steadiness;
+        float t = r.durationDs / 10.0f;
+        float timeScore = constrain(100.0f - fabsf(t - Store::preset().targetS) * 10.0f, 0.0f, 100.0f);
+        r.score = (uint8_t)lroundf(0.7f * timeScore + 0.3f * steady);
+        if(Store::s.learnRefill) learn(false, r.avgVibCenti / 100.0f);
+    }
+    if(i == 0 && st == RESULT) { finalFlush = flush; kind = flush ? "Flush" : "Shot"; }
+    Store::saveCounters();
+    saveHistory();
+}
+
+void remove(int i) {
+    if(i < 0 || i >= histCount) return;
+    ShotRecord all[HISTORY_LEN];
+    int n = 0;
+    for(int k = histCount - 1; k >= 0; k--) {          // oldest first
+        ShotRecord r;
+        history(k, r);
+        if(k == i) {
+            Counters& c = Store::c;
+            if(r.flush) { if(c.lifetimeFlushes) c.lifetimeFlushes--; }
+            else {
+                if(c.lifetimeShots) c.lifetimeShots--;
+                if(c.shotsSinceBackflush) c.shotsSinceBackflush--;
+                if(c.shotsSinceDescale) c.shotsSinceDescale--;
+                if(c.shotsSinceGasket) c.shotsSinceGasket--;
+                if(sessionShots) sessionShots--;
+            }
+            continue;
+        }
+        all[n++] = r;
+    }
+    memset(hist, 0, sizeof(hist));
+    for(int k = 0; k < n; k++) hist[k] = all[k];
+    histCount = n;
+    histHead = n % HISTORY_LEN;
+    if(i == 0 && st == RESULT) st = IDLE;
+    Store::saveCounters();
+    saveHistory();
+}
 
 const ShotRecord* last() {
     if(histCount == 0) return nullptr;

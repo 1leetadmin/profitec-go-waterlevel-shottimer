@@ -36,6 +36,9 @@ namespace Shot {
     State state();
     float elapsedS();             // running time (or final time on RESULT)
     bool lastWasFlush();
+    const char* lastKind();       // "Shot", "Flush", "Refill (long run)", ...
+    bool takeSensorLost();        // true once after a shot was closed because
+                                  // the sensor stopped sending
     const ShotRecord* last();     // newest record or nullptr
     void dismissResult();
     bool pumpActive();            // vibration counted as pump right now
@@ -50,6 +53,8 @@ namespace Shot {
     int historyCount();
     bool history(int i, ShotRecord& out);
     void clearHistory();
+    void setFlush(int i, bool flush);   // correct a record (and learn from it)
+    void remove(int i);                 // delete a record
     ShotStats stats();
 
     // service reminders

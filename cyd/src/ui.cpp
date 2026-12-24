@@ -60,12 +60,20 @@ namespace {
         return p;
     }
 
+    uint16_t zoneIdxColor(const Palette& p, int z) {
+        return z == 0 ? p.green : z == 1 ? p.orange : p.red;
+    }
+
+    // running shot: progress zones
     uint16_t zoneColor(const Palette& p, float t) {
         if(Store::s.theme == 0) return p.accent;   // Classic: one colour
-        const Preset& pr = Store::preset();
-        if(t < pr.greenEndS) return p.green;
-        if(t < pr.orangeEndS) return p.orange;
-        return p.red;
+        return zoneIdxColor(p, Store::zoneOf(t));
+    }
+
+    // finished shot: how close to the target it was
+    uint16_t resultColor(const Palette& p, float t) {
+        if(Store::s.theme == 0) return p.accent;
+        return zoneIdxColor(p, Store::resultZoneOf(t));
     }
 
     // ---------- geometry ----------
@@ -195,6 +203,7 @@ namespace {
     };
 
     const char* OFFON[] = {"Off", "On"};
+    const char* ZONE_NAMES[] = {"Around target", "Fixed"};
     const char* ROT_NAMES[] = {"Normal", "Upside down"};
     const char* BEEP_NAMES[] = {"Off", "Quiet", "Loud"};
     const char* AUTOB_NAMES[] = {"Off", "On", "On (rev)"};
@@ -209,10 +218,14 @@ namespace {
         {"Stop delay", T_U16, &Store::s.stopDelayMs, 250, 5000, 250, nullptr, 0, A_NONE, " ms"},
         {"Flush under", T_U8, &Store::s.flushUnderS, 0, 30, 1, nullptr, 0, A_NONE, " s"},
         {"Alert at", T_U8, &Store::s.alertS, 0, 60, 1, nullptr, 0, A_NONE, " s"},
+        {"Refill over", T_U8, &Store::s.maxShotS, 0, 120, 5, nullptr, 0, A_NONE, " s"},
+        {"Learn refills", T_ENUM, &Store::s.learnRefill, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"Recipe", T_ENUM, &Store::s.preset, 0, NUM_PRESETS - 1, 1, presetNames, NUM_PRESETS, A_NONE, ""},
         {"Target time", T_U8, nullptr, 10, 60, 1, nullptr, 0, A_NONE, " s"},
         {"Green until", T_U8, nullptr, 0, 60, 1, nullptr, 0, A_NONE, " s"},
         {"Orange until", T_U8, nullptr, 0, 60, 1, nullptr, 0, A_NONE, " s"},
+        {"Zone style", T_ENUM, &Store::s.zoneStyle, 0, 1, 1, ZONE_NAMES, 2, A_NONE, ""},
+        {"Zone window", T_U8, &Store::s.zoneWindowS, 1, 10, 1, nullptr, 0, A_NONE, " s"},
         {"Theme", T_ENUM, &Store::s.theme, 0, NUM_THEMES - 1, 1, THEME_NAMES, NUM_THEMES, A_NONE, ""},
         {"Beeps", T_ENUM, &Store::s.beep, 0, 2, 1, BEEP_NAMES, 3, A_NONE, ""},
         {"Test beep", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_BEEP, ""},
@@ -239,9 +252,19 @@ namespace {
         {"Restart", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_RESTART, ""},
     };
     const int NUM_ITEMS = sizeof(items) / sizeof(items[0]);
-    const int IDX_TARGET = 9, IDX_GREEN = 10, IDX_ORANGE = 11;
+    int IDX_TARGET = -1, IDX_GREEN = -1, IDX_ORANGE = -1;
+
+    int itemIndex(const char* name) {
+        for(int i = 0; i < NUM_ITEMS; i++) if(!strcmp(items[i].name, name)) return i;
+        return -1;
+    }
 
     void refreshPresetItems() {
+        if(IDX_TARGET < 0) {
+            IDX_TARGET = itemIndex("Target time");
+            IDX_GREEN = itemIndex("Green until");
+            IDX_ORANGE = itemIndex("Orange until");
+        }
         for(int i = 0; i < NUM_PRESETS; i++) presetNames[i] = Store::s.presets[i].name;
         Preset& p = Store::s.presets[Store::s.preset < NUM_PRESETS ? Store::s.preset : 0];
         items[IDX_TARGET].ptr = &p.targetS;
@@ -288,6 +311,7 @@ namespace {
                 return b;
             default:
                 if(it.ptr == &Store::s.alertS && Store::s.alertS == 0) return "Off";
+                if(it.ptr == &Store::s.maxShotS && Store::s.maxShotS == 0) return "Off";
                 if(it.ptr == &Store::s.sleepMin && Store::s.sleepMin == 0) return "Never";
                 if(it.ptr == &Store::s.warmupMin && Store::s.warmupMin == 0) return "Off";
                 if((it.ptr == &Store::s.backflushEvery || it.ptr == &Store::s.descaleDays ||
@@ -376,7 +400,7 @@ namespace {
 
     void updateBacklight() {
         Shot::State s = Shot::state();
-        bool busy = s == Shot::RUNNING || s == Shot::RESULT || mode == M_CALIB ||
+        bool busy = s == Shot::RUNNING || s == Shot::ARMING || s == Shot::RESULT || mode == M_CALIB ||
                     mode == M_TOUCHCAL || mode == M_EDIT;
         uint32_t idleFor = millis() - lastWake;
         if(!busy && Store::s.sleepMin > 0 && idleFor > (uint32_t)Store::s.sleepMin * 60000UL) {
@@ -499,11 +523,14 @@ namespace {
     }
 
     // ---------- shot screen ----------
+    Rect R_RES_KIND = {236, 168, 80, 32};
+    Rect R_RES_DEL = {236, 204, 80, 32};
+    int confirmDelete = -1;          // record index waiting for a second tap
     void drawShot(const Palette& p) {
         Shot::State s = Shot::state();
         float t = Shot::elapsedS();
         const Preset& pr = Store::preset();
-        uint16_t col = zoneColor(p, t);
+        uint16_t col = s == Shot::RESULT ? resultColor(p, t) : zoneColor(p, t);
         const int cx = 114, cy = 120, r = 112;
         float frac = pr.targetS ? t / pr.targetS : 0;
 
@@ -541,7 +568,7 @@ namespace {
             const ShotRecord* last = Shot::last();
             if(Shot::lastWasFlush()) {
                 spr.setTextColor(p.dim, p.bg);
-                spr.drawString("Flush", ix, 70, 4);
+                spr.drawString(Shot::lastKind(), ix, 70, 2);
             } else if(last) {
                 spr.setTextColor(p.dim, p.bg);
                 spr.drawString("Score", ix, 66, 2);
@@ -552,9 +579,11 @@ namespace {
                 snprintf(b, sizeof(b), "steady %d%%", last->steadiness);
                 spr.drawString(b, ix, 110, 2);
             }
-            spr.setTextDatum(BL_DATUM);
-            spr.drawString("tap = close", ix, H - 2, 2);
-            drawGraph(ix, 132, iw, 84, p);
+            drawGraph(ix, 130, iw, 34, p);
+            bool fl = Shot::lastWasFlush();
+            button(R_RES_KIND, fl ? "Make shot" : "Make flush", p.button, p.fg);
+            bool sure = confirmDelete == 0 && (int32_t)(millis() - confirmUntil) < 0;
+            button(R_RES_DEL, sure ? "Sure?" : "Delete", sure ? p.red : p.button, sure ? p.ink : p.fg);
         } else {
             drawGraph(ix, 70, iw, 160, p);
         }
@@ -614,7 +643,7 @@ namespace {
         if(lastRealShot(last)) {
             float t = last.durationDs / 10.0f;
             snprintf(b, sizeof(b), "Last %.1f s", t);
-            spr.setTextColor(zoneColor(p, t) == p.accent ? p.fg : zoneColor(p, t), p.bg);
+            spr.setTextColor(resultColor(p, t) == p.accent ? p.fg : resultColor(p, t), p.bg);
             spr.drawString(b, 10, 108, 4);
             long ago = lastShotAgo(last);
             snprintf(b, sizeof(b), "%s   score %d", ago >= 0 ? fmtAgo(ago).c_str() : "", last.score);
@@ -703,7 +732,7 @@ namespace {
             float t = times[n - 1 - i];
             int bh = (int)((gh - 2) * t / top);
             int x = gx + 1 + i * bw;
-            uint16_t c = zoneColor(p, t);
+            uint16_t c = resultColor(p, t);
             spr.fillRect(x + 1, gy + gh - 1 - bh, bw - 2, bh, c);
         }
         spr.setTextDatum(TL_DATUM);
@@ -715,6 +744,8 @@ namespace {
     const int LOG_Y = 36, LOG_ROW = 24, LOG_ROWS = 5;
     Rect R_LOG_UP = {268, 36, 48, 56};
     Rect R_LOG_DN = {268, 96, 48, 56};
+    Rect R_LOG_KIND = {184, 164, 62, 36};
+    Rect R_LOG_DEL = {252, 164, 64, 36};
 
     void drawHistory(const Palette& p) {
         char b[48];
@@ -749,7 +780,7 @@ namespace {
                 spr.setTextColor(p.dim, bg);
                 snprintf(b, sizeof(b), "%5.1fs  flush", t);
             } else {
-                uint16_t c = zoneColor(p, t);
+                uint16_t c = resultColor(p, t);
                 spr.setTextColor(c == p.accent ? p.fg : c, bg);
                 snprintf(b, sizeof(b), "%5.1fs  %3d", t, rec.score);
             }
@@ -766,11 +797,14 @@ namespace {
         spr.drawFastHLine(0, y - 2, W, p.track);
         spr.setTextDatum(TL_DATUM);
         spr.setTextColor(p.fg, p.bg);
-        spr.drawString(rec.bean[0] ? rec.bean : "(no bean set)", 8, y + 2, 2);
+        snprintf(b, sizeof(b), "%.20s", rec.bean[0] ? rec.bean : "(no bean set)");
+        spr.drawString(b, 8, y + 2, 2);
         spr.setTextColor(p.dim, p.bg);
-        snprintf(b, sizeof(b), "grind %s   %s   steady %d%%", rec.grind[0] ? rec.grind : "-",
-                 rec.preset < NUM_PRESETS ? Store::s.presets[rec.preset].name : "", rec.steadiness);
+        snprintf(b, sizeof(b), "grind %s  steady %d%%", rec.grind[0] ? rec.grind : "-", rec.steadiness);
         spr.drawString(b, 8, y + 20, 2);
+        button(R_LOG_KIND, rec.flush ? "Shot" : "Flush", p.button, p.fg);
+        bool sure = confirmDelete == histSel && (int32_t)(millis() - confirmUntil) < 0;
+        button(R_LOG_DEL, sure ? "Sure?" : "Delete", sure ? p.red : p.button, sure ? p.ink : p.fg);
     }
 
     Rect serviceButton(int i) { return Rect{226, 38 + i * 52, 86, 42}; }
@@ -983,7 +1017,7 @@ namespace {
 
     bool shotScreen() {
         Shot::State s = Shot::state();
-        return mode == M_PAGE && (s == Shot::RUNNING || s == Shot::RESULT);
+        return mode == M_PAGE && (s == Shot::RUNNING || s == Shot::ARMING || s == Shot::RESULT);
     }
 
     void render() {
@@ -1197,10 +1231,24 @@ namespace {
     void handlePageTouch(const Touch::Info& in) {
         Shot::State s = Shot::state();
         if(s == Shot::RESULT && in.ev == Touch::TAP) {
-            Shot::dismissResult();
+            if(R_RES_KIND.hit(in.x, in.y)) {
+                Shot::setFlush(0, !Shot::lastWasFlush());
+                showToast(Shot::lastWasFlush() ? "Saved as flush" : "Saved as shot", 1200);
+            } else if(R_RES_DEL.hit(in.x, in.y)) {
+                if(confirmDelete == 0 && (int32_t)(millis() - confirmUntil) < 0) {
+                    Shot::remove(0);
+                    confirmDelete = -1;
+                    showToast("Deleted", 1200);
+                } else {
+                    confirmDelete = 0;
+                    confirmUntil = millis() + 3000;
+                }
+            } else {
+                Shot::dismissResult();
+            }
             return;
         }
-        if(s == Shot::RUNNING || s == Shot::RESULT) return;   // timer has the screen
+        if(s == Shot::RUNNING || s == Shot::ARMING || s == Shot::RESULT) return;   // timer has the screen
 
         if(in.ev == Touch::TAP && in.y >= TAB_Y) {
             gotoPage((Page)min(NUM_PAGES - 1, in.x / (W / NUM_PAGES)));
@@ -1232,6 +1280,22 @@ namespace {
                 } else if(in.ev == Touch::TAP) {
                     if(R_LOG_UP.hit(in.x, in.y)) histTop = max(0, histTop - LOG_ROWS + 1);
                     else if(R_LOG_DN.hit(in.x, in.y)) histTop = constrain(histTop + LOG_ROWS - 1, 0, max(0, n - LOG_ROWS));
+                    else if(n && R_LOG_KIND.hit(in.x, in.y)) {
+                        ShotRecord r;
+                        if(Shot::history(histSel, r)) {
+                            Shot::setFlush(histSel, !r.flush);
+                            showToast(r.flush ? "Now a shot" : "Now a flush", 1200);
+                        }
+                    } else if(n && R_LOG_DEL.hit(in.x, in.y)) {
+                        if(confirmDelete == histSel && (int32_t)(millis() - confirmUntil) < 0) {
+                            Shot::remove(histSel);
+                            confirmDelete = -1;
+                            showToast("Deleted", 1200);
+                        } else {
+                            confirmDelete = histSel;
+                            confirmUntil = millis() + 3000;
+                        }
+                    }
                     else if(in.x < 264 && in.y >= LOG_Y && in.y < LOG_Y + LOG_ROWS * LOG_ROW) {
                         int i = histTop + (in.y - LOG_Y) / LOG_ROW;
                         if(i < n) histSel = i;
@@ -1386,7 +1450,11 @@ void loop() {
     updateBacklight();
 
     static uint32_t lastFrame = 0;
-    uint32_t frameMs = (s == Shot::RUNNING || mode == M_EDIT) ? 60 : 120;
+    uint32_t frameMs = (s == Shot::RUNNING || s == Shot::ARMING || mode == M_EDIT) ? 60 : 120;
+    if(Shot::takeSensorLost()) {
+        showToast("Sensor lost - check CN1", 4000);
+        Extras::beep(Extras::B_ERROR);
+    }
     if(!isAsleep && (millis() - lastFrame >= frameMs || input)) {
         lastFrame = millis();
         render();

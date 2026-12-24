@@ -61,18 +61,37 @@ void defaults() {
     strlcpy(s.tz, DEF_TZ, sizeof(s.tz));
     s.notifyReady = 1;
     s.notifyShot = 1;
+    // cyd-r4
+    s.zoneStyle = 0;
+    s.zoneWindowS = 3;
+    s.maxShotS = 60;
+    s.learnRefill = 1;
+}
+
+namespace {
+    // Load a saved blob into dst, which already holds defaults. Older (shorter)
+    // blobs fill the start of the struct; the newer fields keep their defaults.
+    void loadPrefix(const char* key, void* dst, size_t size) {
+        size_t len = prefs.getBytesLength(key);
+        if(len == 0) return;
+        uint8_t* tmp = (uint8_t*)malloc(len);
+        if(!tmp) return;
+        if(prefs.getBytes(key, tmp, len) == len) memcpy(dst, tmp, min(len, size));
+        free(tmp);
+    }
 }
 
 void begin() {
     prefs.begin("e61cyd", false);
     defaults();
-    if(prefs.getUShort("ver", 0) == SETTINGS_VERSION &&
-       prefs.getBytesLength("set") == sizeof(Settings)) {
-        prefs.getBytes("set", &s, sizeof(Settings));
-    }
+    uint16_t ver = prefs.getUShort("ver", 0);
+    size_t savedLen = prefs.getBytesLength("set");
+    if(ver >= 1 && savedLen > 0) loadPrefix("set", &s, sizeof(Settings));
     memset(&c, 0, sizeof(c));
-    if(prefs.getBytesLength("cnt") == sizeof(Counters)) {
-        prefs.getBytes("cnt", &c, sizeof(Counters));
+    loadPrefix("cnt", &c, sizeof(Counters));
+    if(savedLen && savedLen != sizeof(Settings)) {
+        Serial.printf("Settings migrated (%u -> %u bytes)\r\n", (unsigned)savedLen, (unsigned)sizeof(Settings));
+        save();
     }
     // sanity
     if(s.preset >= NUM_PRESETS) s.preset = 0;
@@ -84,6 +103,34 @@ void begin() {
     s.webPass[sizeof(s.webPass) - 1] = 0;
     s.bean[sizeof(s.bean) - 1] = 0;
     s.grind[sizeof(s.grind) - 1] = 0;
+    if(s.zoneStyle > 1) s.zoneStyle = 0;
+    if(s.zoneWindowS > 15) s.zoneWindowS = 3;
+    if(!(s.shotLvl >= 0 && s.shotLvl < 100)) { s.shotLvl = 0; s.shotLvlN = 0; }
+    if(!(s.refillLvl >= 0 && s.refillLvl < 100)) { s.refillLvl = 0; s.refillLvlN = 0; }
+}
+
+int zoneOf(float t) {
+    const Preset& p = preset();
+    if(s.zoneStyle == 1) {
+        if(t < p.greenEndS) return 0;
+        if(t < p.orangeEndS) return 1;
+        return 2;
+    }
+    // around the target: green, then orange from (target - window) to
+    // (target + window), the "stop now" zone; red only once it overruns
+    float w = s.zoneWindowS;
+    if(t < p.targetS - w) return 0;
+    if(t <= p.targetS + w) return 1;
+    return 2;
+}
+
+int resultZoneOf(float t) {
+    if(s.zoneStyle == 1) return zoneOf(t);
+    const Preset& p = preset();
+    float d = fabsf(t - p.targetS), w = max(1, (int)s.zoneWindowS);
+    if(d <= w) return 0;
+    if(d <= 2 * w) return 1;
+    return 2;
 }
 
 void save() {

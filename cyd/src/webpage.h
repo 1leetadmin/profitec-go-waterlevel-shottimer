@@ -69,6 +69,8 @@ button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;backgroun
   <div><label>Flash screen from (s, 0 = off)</label><input name="alertS" type="number"></div></div>
   <div class="two"><div><label>50 Hz pump filter (experimental)</label><select name="pumpFilter"><option value="0">Off</option><option value="1">On</option></select></div>
   <div><label>Filter minimum share</label><input name="pumpRatioMin" type="number" step="0.05"></div></div>
+  <div class="two"><div><label>Pump runs longer than (s) are boiler refills (0 = off)</label><input name="maxShotS" type="number" step="5"></div>
+  <div><label>Learn shot vs refill from your corrections</label><select name="learnRefill"><option value="0">Off</option><option value="1">On</option></select></div></div>
   <label>Mains frequency</label><select name="pumpHz"><option value="50">50 Hz (NZ, AU, UK, EU)</option><option value="60">60 Hz (US)</option></select>
   <small>Tip: Auto-calibrate on the timer (Setup tab, "Auto-calibrate") sets the threshold for you.</small>
  </div>
@@ -81,6 +83,8 @@ button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;backgroun
   <div><label>Boot logo</label><select name="splash"><option value="0">Off</option><option value="1">On</option></select></div></div>
   <div class="two"><div><label>Brightness %</label><input name="brightness" type="number"></div>
   <div><label>Sleep after (min, 0 = never)</label><input name="sleepMin" type="number"></div></div>
+  <div class="two"><div><label>Colour zones</label><select name="zoneStyle"><option value="0">Around the target</option><option value="1">Fixed (green / orange until, per recipe)</option></select></div>
+  <div><label>Target window (s either side)</label><input name="zoneWindowS" type="number"></div></div>
   <div class="two"><div><label>Auto brightness (light sensor)</label><select name="autoBright"><option value="0">Off</option><option value="1">On</option><option value="2">On (reversed sensor)</option></select></div>
   <div><label>Beeps</label><select name="beep"><option value="0">Off</option><option value="1">Quiet</option><option value="2">Loud</option></select></div></div>
   <div class="two"><div><label>Status LED</label><select name="led"><option value="0">Off</option><option value="1">On</option></select></div>
