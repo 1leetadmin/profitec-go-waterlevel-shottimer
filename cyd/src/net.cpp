@@ -5,6 +5,9 @@
 #include "imu.h"
 #include "ui.h"
 #include "webpage.h"
+#include "storage.h"
+#include "mqtt.h"
+#include <stddef.h>
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
@@ -24,6 +27,7 @@ namespace {
     bool timeStarted = false;
     uint32_t staStart = 0;
     bool upd = false;
+    bool updBlocked = false;
     int updPct = 0;
     bool restartPending = false;
     uint32_t restartAt = 0;
@@ -134,6 +138,20 @@ namespace {
         j += ",\"avgScore\":" + String(st.avgScore, 0);
         j += ",\"lifetime\":" + String(Store::c.lifetimeShots);
         j += ",\"flushes\":" + String(Store::c.lifetimeFlushes);
+        j += ",\"machine\":\"" + jsonEscape(Store::machineName()) + "\"";
+        j += ",\"drip\":" + String(Shot::dripS(), 1);
+        j += ",\"manual\":" + String(Shot::manual() ? "true" : "false");
+        j += ",\"drift\":" + String(Shot::driftWarning() ? "true" : "false");
+        j += ",\"zoneStyle\":" + String(Store::s.zoneStyle);
+        j += ",\"zoneWindow\":" + String(Store::s.zoneWindowS);
+        j += ",\"sd\":\"" + jsonEscape(Storage::sdInfo().c_str()) + "\"";
+        j += ",\"flash\":\"" + jsonEscape(Storage::flashInfo().c_str()) + "\"";
+        j += ",\"mqtt\":\"" + jsonEscape(Mqtt::status().c_str()) + "\"";
+        j += ",\"host\":\"" + Store::hostName() + "\"";
+        {
+            const Bag* bg = Store::bag();
+            j += ",\"bag\":\"" + jsonEscape(bg ? bg->name : "") + "\",\"roastDays\":" + String(Store::daysOffRoast());
+        }
         j += ",\"time\":\"" + (Net::timeValid() ? timeStr(time(nullptr), "%H:%M:%S") : String("")) + "\"";
         const ShotRecord* last = Shot::last();
         if(last) {
@@ -170,7 +188,17 @@ namespace {
             j += ",\"steady\":" + String(r.steadiness);
             j += ",\"recipe\":\"" + jsonEscape(r.preset < NUM_PRESETS ? Store::s.presets[r.preset].name : "") + "\"";
             j += ",\"bean\":\"" + jsonEscape(r.bean) + "\"";
-            j += ",\"grind\":\"" + jsonEscape(r.grind) + "\"}";
+            j += ",\"grind\":\"" + jsonEscape(r.grind) + "\"";
+            j += ",\"taste\":" + String(r.taste);
+            j += ",\"yield\":" + String(r.yieldDg / 10.0f, 1);
+            j += ",\"dose\":" + String(r.doseDg / 10.0f, 1);
+            j += ",\"drip\":" + String(r.dripDs / 10.0f, 1);
+            j += ",\"roast\":" + String(r.roastDays);
+            j += ",\"target\":" + String(r.targetS);
+            j += ",\"rec\":" + String(r.traceId);
+            j += ",\"refill\":" + String((r.flags & REC_REFILL) ? "true" : "false");
+            j += ",\"manual\":" + String((r.flags & REC_MANUAL) ? "true" : "false");
+            j += ",\"machine\":\"" + jsonEscape(r.profile < NUM_PROFILES ? Store::s.prof[r.profile].name : "") + "\"}";
         }
         j += "]";
         server.sendHeader("Cache-Control", "no-store");
@@ -178,21 +206,32 @@ namespace {
     }
 
     void handleCsv() {
-        String c = "date,time,seconds,type,score,steadiness,recipe,bean,grind,avg_vibration\r\n";
+        static const char* TASTE[] = {"", "sour", "balanced", "bitter"};
+        String c = "date,time,machine,seconds,type,score,steadiness,recipe,bean,grind,avg_vibration,"
+                   "dose_g,yield_g,ratio,first_drip_s,taste,days_off_roast,manual\r\n";
         int n = Shot::historyCount();
         for(int i = n - 1; i >= 0; i--) {   // oldest first
             ShotRecord r;
             Shot::history(i, r);
             c += timeStr(r.epoch, "%Y-%m-%d") + "," + timeStr(r.epoch, "%H:%M:%S") + ",";
+            c += csvField(r.profile < NUM_PROFILES ? Store::s.prof[r.profile].name : "") + ",";
             c += String(r.durationDs / 10.0f, 1) + ",";
-            c += r.flush ? "flush," : "shot,";
+            c += r.flush ? ((r.flags & REC_REFILL) ? "refill," : "flush,") : "shot,";
             c += r.flush ? String("") : String(r.score);
             c += ",";
             c += r.flush ? String("") : String(r.steadiness);
             c += ",";
             c += csvField(r.preset < NUM_PRESETS ? Store::s.presets[r.preset].name : "") + ",";
             c += csvField(r.bean) + "," + csvField(r.grind) + ",";
-            c += String(r.avgVibCenti / 100.0f, 2) + "\r\n";
+            c += String(r.avgVibCenti / 100.0f, 2) + ",";
+            c += String(r.doseDg / 10.0f, 1) + ",";
+            c += r.yieldDg ? String(r.yieldDg / 10.0f, 1) : String(""); c += ",";
+            c += r.yieldDg && r.doseDg ? String((float)r.yieldDg / r.doseDg, 2) : String(""); c += ",";
+            c += r.dripDs ? String(r.dripDs / 10.0f, 1) : String(""); c += ",";
+            c += TASTE[r.taste & 3]; c += ",";
+            c += r.roastDays >= 0 ? String(r.roastDays) : String(""); c += ",";
+            c += (r.flags & REC_MANUAL) ? "yes" : "no";
+            c += "\r\n";
         }
         server.sendHeader("Content-Disposition", "attachment; filename=\"shot-history.csv\"");
         server.send(200, "text/csv", c);
@@ -248,6 +287,41 @@ namespace {
         num("hasPass", s.webPass[0] ? 1 : 0, 0);
         str("bean", s.bean);
         str("grind", s.grind);
+        num("stopPct", s.stopPct, 0);
+        num("driftWarn", s.driftWarn, 0);
+        num("digitSize", s.digitSize, 0);
+        num("countdown", s.countdown, 0);
+        num("preBeepS", s.preBeepS, 0);
+        num("resultHoldS", s.resultHoldS, 0);
+        num("coolFlushS", s.coolFlushS, 0);
+        num("bfCycles", s.bfCycles, 0);
+        num("bfOnS", s.bfOnS, 0);
+        num("bfOffS", s.bfOffS, 0);
+        num("setupAdvanced", s.setupAdvanced, 0);
+        num("sdLog", s.sdLog, 0);
+        num("mqttOn", s.mqttOn, 0);
+        str("mqttHost", s.mqttHost);
+        num("mqttPort", s.mqttPort, 0);
+        str("mqttUser", s.mqttUser);
+        num("hasMqttPass", s.mqttPass[0] ? 1 : 0, 0);
+        num("profile", s.profile, 0);
+        num("grinderLvl", s.grinderLvl, 2);
+        for(int i = 0; i < NUM_PROFILES; i++) {
+            char k[16];
+            snprintf(k, sizeof(k), "m%dName", i); str(k, s.prof[i].name);
+            snprintf(k, sizeof(k), "m%dThresh", i);
+            num(k, i == s.profile ? s.vibThresh : s.prof[i].vibThresh, 2);
+        }
+        num("activeBag", s.activeBag == 255 ? -1 : s.activeBag, 0);
+        for(int i = 0; i < NUM_BAGS; i++) {
+            char k[16];
+            const Bag& b = s.bags[i];
+            snprintf(k, sizeof(k), "b%dName", i); str(k, b.name);
+            snprintf(k, sizeof(k), "b%dRoaster", i); str(k, b.roaster);
+            snprintf(k, sizeof(k), "b%dRoast", i); str(k, timeStr(b.roastEpoch, "%Y-%m-%d").c_str());
+            snprintf(k, sizeof(k), "b%dSize", i); num(k, b.sizeG, 0);
+            snprintf(k, sizeof(k), "b%dUsed", i); num(k, b.usedDg / 10.0f, 0);
+        }
         for(int i = 0; i < NUM_PRESETS; i++) {
             char k[16];
             const Preset& p = s.presets[i];
@@ -331,7 +405,61 @@ namespace {
             snprintf(k, sizeof(k), "p%dGreen", i); argNum(k, p.greenEndS, 0, 60);
             snprintf(k, sizeof(k), "p%dOrange", i); argNum(k, p.orangeEndS, 0, 60);
         }
+        argNum("stopPct", s.stopPct, 30, 100);
+        argNum("driftWarn", s.driftWarn, 0, 1);
+        argNum("digitSize", s.digitSize, 0, 1);
+        argNum("countdown", s.countdown, 0, 1);
+        argNum("preBeepS", s.preBeepS, 0, 10);
+        argNum("resultHoldS", s.resultHoldS, 0, 120);
+        argNum("coolFlushS", s.coolFlushS, 1, 30);
+        argNum("bfCycles", s.bfCycles, 1, 10);
+        argNum("bfOnS", s.bfOnS, 3, 30);
+        argNum("bfOffS", s.bfOffS, 3, 30);
+        argNum("setupAdvanced", s.setupAdvanced, 0, 1);
+        argNum("sdLog", s.sdLog, 0, 1);
+        bool mq = server.hasArg("mqttHost") || server.hasArg("mqttOn");
+        argNum("mqttOn", s.mqttOn, 0, 1);
+        argStr("mqttHost", s.mqttHost, sizeof(s.mqttHost));
+        argNum("mqttPort", s.mqttPort, 1, 65535);
+        argStr("mqttUser", s.mqttUser, sizeof(s.mqttUser));
+        if(server.hasArg("mqttPass") && server.arg("mqttPass").length()) {
+            String pw = server.arg("mqttPass");
+            if(pw == "-") s.mqttPass[0] = 0;
+            else strlcpy(s.mqttPass, pw.c_str(), sizeof(s.mqttPass));
+        }
+        if(server.hasArg("apPass") && server.arg("apPass").length() >= 8)
+            strlcpy(s.apPass, server.arg("apPass").c_str(), sizeof(s.apPass));
+        for(int i = 0; i < NUM_PROFILES; i++) {
+            char k[16];
+            snprintf(k, sizeof(k), "m%dName", i);
+            if(server.hasArg(k) && server.arg(k).length()) argStr(k, s.prof[i].name, sizeof(s.prof[i].name));
+        }
+        if(server.hasArg("profile")) {
+            uint8_t pi = constrain(server.arg("profile").toInt(), 0, NUM_PROFILES - 1);
+            Store::switchProfile(pi);
+        }
+        for(int i = 0; i < NUM_BAGS; i++) {
+            char k[16];
+            Bag& b = s.bags[i];
+            snprintf(k, sizeof(k), "b%dName", i); argStr(k, b.name, sizeof(b.name));
+            snprintf(k, sizeof(k), "b%dRoaster", i); argStr(k, b.roaster, sizeof(b.roaster));
+            snprintf(k, sizeof(k), "b%dRoast", i);
+            if(server.hasArg(k)) {
+                struct tm tmv = {};
+                if(sscanf(server.arg(k).c_str(), "%d-%d-%d", &tmv.tm_year, &tmv.tm_mon, &tmv.tm_mday) == 3) {
+                    tmv.tm_year -= 1900; tmv.tm_mon -= 1; tmv.tm_hour = 12;
+                    b.roastEpoch = (uint32_t)mktime(&tmv);
+                } else b.roastEpoch = 0;
+            }
+            snprintf(k, sizeof(k), "b%dSize", i); argNum(k, b.sizeG, 0, 5000);
+            snprintf(k, sizeof(k), "b%dUsed", i); argNum(k, b.usedDg, 0, 50000, 10);
+        }
+        if(server.hasArg("activeBag")) {
+            int a = server.arg("activeBag").toInt();
+            s.activeBag = (a >= 0 && a < NUM_BAGS && s.bags[a].name[0]) ? a : 255;
+        }
         Store::save();
+        if(mq) Mqtt::settingsChanged();
         setenv("TZ", s.tz, 1);
         tzset();
         Ui::applyDisplaySettings();
@@ -389,6 +517,11 @@ namespace {
     }
 
     void handleUpdateDone() {
+        if(updBlocked) {
+            updBlocked = false;
+            server.send(409, "text/plain", "A shot is running. Try again when it has finished.");
+            return;
+        }
         bool ok = !Update.hasError() && Update.isFinished();
         server.sendHeader("Connection", "close");
         server.send(ok ? 200 : 500, "text/plain", ok ? "OK, restarting" : (Update.hasError() ? Update.errorString() : "No firmware received"));
@@ -402,8 +535,14 @@ namespace {
     void handleUpdateUpload() {
         HTTPUpload& u = server.upload();
         if(u.status == UPLOAD_FILE_START) {
+            updBlocked = false;
             if(Store::s.webPass[0] && !ap && !server.authenticate("admin", Store::s.webPass)) {
                 return;   // handleUpdateDone answers 401 below via Update error
+            }
+            Shot::State ss = Shot::state();
+            if(ss == Shot::RUNNING || ss == Shot::ARMING) {
+                updBlocked = true;        // never update in the middle of a shot
+                return;
             }
             upd = true;
             updPct = 0;
@@ -454,6 +593,137 @@ namespace {
         server.send(200, "application/json", "{\"ok\":true}");
     }
 
+    // ---------- backup / restore ----------
+    void hexOut(String& j, const uint8_t* d, size_t n) {
+        static const char* H = "0123456789abcdef";
+        j.reserve(j.length() + n * 2 + 8);
+        for(size_t i = 0; i < n; i++) { j += H[d[i] >> 4]; j += H[d[i] & 15]; }
+    }
+
+    size_t hexIn(const String& h, uint8_t* out, size_t max) {
+        size_t n = 0;
+        auto v = [](char c) { return c >= 'a' ? c - 'a' + 10 : c >= 'A' ? c - 'A' + 10 : c - '0'; };
+        for(size_t i = 0; i + 1 < h.length() && n < max; i += 2) out[n++] = (v(h[i]) << 4) | v(h[i + 1]);
+        return n;
+    }
+
+    // pull "key":"value" out of the backup file (values are plain hex/numbers)
+    String jsonGet(const String& body, const char* key) {
+        String k = String("\"") + key + "\":";
+        int i = body.indexOf(k);
+        if(i < 0) return "";
+        i += k.length();
+        bool q = body[i] == '"';
+        if(q) i++;
+        int e = i;
+        while(e < (int)body.length() && (q ? body[e] != '"' : (body[e] != ',' && body[e] != '}'))) e++;
+        return body.substring(i, e);
+    }
+
+    void handleBackup() {
+        if(!authOk()) return;
+        String j = "{\"kind\":\"e61-cyd-backup\",\"fw\":\"" FW_VERSION "\",\"machine\":\"";
+        j += jsonEscape(Store::machineName());
+        j += "\",\"settings\":\"";
+        hexOut(j, (const uint8_t*)&Store::s, sizeof(Settings));
+        j += "\",\"counters\":\"";
+        hexOut(j, (const uint8_t*)&Store::c, sizeof(Counters));
+        const uint8_t* h; size_t hl; int head, count;
+        Shot::historyRaw(h, hl, head, count);
+        j += "\",\"histHead\":" + String(head) + ",\"histCount\":" + String(count) + ",\"history\":\"";
+        hexOut(j, h, hl);
+        j += "\"}";
+        String name = "e61-backup-" + Store::hostName() + ".json";
+        server.sendHeader("Content-Disposition", "attachment; filename=\"" + name + "\"");
+        server.send(200, "application/json", j);
+    }
+
+    void handleRestore() {
+        if(!authOk()) return;
+        String body = server.arg("plain");
+        if(jsonGet(body, "kind") != "e61-cyd-backup") { server.send(400, "text/plain", "Not a timer backup file"); return; }
+        Shot::State ss = Shot::state();
+        if(ss == Shot::RUNNING || ss == Shot::ARMING) { server.send(409, "text/plain", "Shot running"); return; }
+        bool onlySettings = server.hasArg("settingsOnly");
+        // settings: older/shorter backups fill the start, the rest keeps today's values
+        String hs = jsonGet(body, "settings");
+        if(hs.length() > 16) {
+            Settings tmp = Store::s;
+            size_t n = hexIn(hs, (uint8_t*)&tmp, sizeof(Settings));
+            if(n >= offsetof(Settings, zoneStyle)) {
+                // keep this timer's own touch calibration and hotspot password
+                memcpy(tmp.touchCal, Store::s.touchCal, sizeof(tmp.touchCal));
+                tmp.touchCalOk = Store::s.touchCalOk;
+                memcpy(tmp.apPass, Store::s.apPass, sizeof(tmp.apPass));
+                Store::s = tmp;
+                Store::s.profile = min((int)Store::s.profile, NUM_PROFILES - 1);
+            }
+        }
+        if(!onlySettings) {
+            String hc = jsonGet(body, "counters");
+            if(hc.length()) { Counters c = Store::c; hexIn(hc, (uint8_t*)&c, sizeof(Counters)); Store::c = c; Store::saveCounters(); }
+            String hh = jsonGet(body, "history");
+            if(hh.length()) {
+                size_t len = hh.length() / 2;
+                uint8_t* buf = (uint8_t*)malloc(len);
+                if(buf) {
+                    hexIn(hh, buf, len);
+                    Shot::restoreHistory(buf, len, jsonGet(body, "histHead").toInt(), jsonGet(body, "histCount").toInt());
+                    free(buf);
+                }
+            }
+        }
+        Store::save();
+        server.send(200, "text/plain", "Restored. The timer restarts.");
+        restartPending = true;
+        restartAt = millis() + 1500;
+    }
+
+    // ---------- one shot: recording, edits ----------
+    void handleTrace() {
+        uint16_t id = server.arg("id").toInt();
+        const int MAXN = SHOT_MAX_S * 10;
+        uint16_t* lvl = (uint16_t*)malloc(MAXN * sizeof(uint16_t));
+        uint8_t* rat = (uint8_t*)malloc(MAXN);
+        int n = 0;
+        bool ok = lvl && rat && Storage::readRun(id, lvl, rat, n, MAXN);
+        if(!ok) {
+            free(lvl); free(rat);
+            server.send(404, "text/plain", "Recording not kept (only the last ones are)");
+            return;
+        }
+        String c = "seconds,vibration,pump_share\r\n";
+        c.reserve(n * 16 + 40);
+        char line[32];
+        for(int i = 0; i < n; i++) {
+            snprintf(line, sizeof(line), "%.1f,%.2f,%.2f\r\n", i / 10.0f, lvl[i] / 100.0f, rat[i] / 255.0f);
+            c += line;
+        }
+        free(lvl); free(rat);
+        server.sendHeader("Cache-Control", "no-store");
+        server.send(200, "text/csv", c);
+    }
+
+    void handleShotEdit() {
+        if(!authOk()) return;
+        int i = server.arg("i").toInt();
+        ShotRecord r;
+        if(!Shot::history(i, r)) { server.send(404, "text/plain", "No such shot"); return; }
+        if(server.hasArg("delete")) { Shot::remove(i); server.send(200, "application/json", "{\"ok\":true}"); return; }
+        if(server.hasArg("taste")) Shot::setTaste(i, constrain(server.arg("taste").toInt(), 0, 3));
+        if(server.hasArg("yield")) Shot::setYield(i, (uint16_t)constrain(server.arg("yield").toFloat() * 10, 0.0f, 2000.0f));
+        if(server.hasArg("flush")) Shot::setFlush(i, server.arg("flush").toInt() != 0);
+        server.send(200, "application/json", "{\"ok\":true}");
+    }
+
+    void handleSdFile() {
+        fs::File f;
+        if(!Storage::sdOpen("/e61/shots.csv", f)) { server.send(404, "text/plain", "No microSD card or no log yet"); return; }
+        server.sendHeader("Content-Disposition", "attachment; filename=\"sd-shots.csv\"");
+        server.streamFile(f, "text/csv");
+        f.close();
+    }
+
     void startServer() {
         server.on("/", HTTP_GET, handleRoot);
         server.on("/api/status", HTTP_GET, handleStatus);
@@ -468,6 +738,11 @@ namespace {
         server.on("/api/restart", HTTP_POST, handleRestart);
         server.on("/api/notify-test", HTTP_POST, handleTestNote);
         server.on("/update", HTTP_POST, handleUpdateDoneAuth, handleUpdateUpload);
+        server.on("/api/backup", HTTP_GET, handleBackup);
+        server.on("/api/restore", HTTP_POST, handleRestore);
+        server.on("/api/trace", HTTP_GET, handleTrace);
+        server.on("/api/shot", HTTP_POST, handleShotEdit);
+        server.on("/sd-shots.csv", HTTP_GET, handleSdFile);
         server.onNotFound(handleNotFound);
         server.begin();
     }
@@ -475,11 +750,12 @@ namespace {
     void startAp(bool automatic) {
         if(ap) return;
         WiFi.mode(WIFI_AP_STA);   // STA side needed for the network scan
-        WiFi.softAP(AP_SSID, AP_PASS);
+        WiFi.softAP(Store::apSsid().c_str(), Store::s.apPass);
         dns.start(53, "*", WiFi.softAPIP());
         ap = true;
         apAuto = automatic;
-        Serial.printf("Setup hotspot %s up, open http://%s\r\n", AP_SSID, WiFi.softAPIP().toString().c_str());
+        Serial.printf("Setup hotspot %s (password %s) up, open http://%s\r\n", Store::apSsid().c_str(),
+                      Store::s.apPass, WiFi.softAPIP().toString().c_str());
     }
 
     void stopAp() {
@@ -500,7 +776,7 @@ void begin() {
     setenv("TZ", Store::s.tz, 1);
     tzset();
     WiFi.persistent(false);
-    WiFi.setHostname(MDNS_NAME);
+    WiFi.setHostname(Store::hostName().c_str());
     String ssid = Store::wifiSsid();
     if(ssid.length()) {
         staWanted = true;
@@ -525,7 +801,7 @@ void loop() {
                 configTzTime(Store::s.tz, NTP_SERVER, "time.google.com");
                 timeStarted = true;
             }
-            if(!mdnsOn && MDNS.begin(MDNS_NAME)) {
+            if(!mdnsOn && MDNS.begin(Store::hostName().c_str())) {
                 MDNS.addService("http", "tcp", 80);
                 mdnsOn = true;
             }

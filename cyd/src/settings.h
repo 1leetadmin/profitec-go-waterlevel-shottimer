@@ -3,6 +3,8 @@
 #include <Arduino.h>
 
 #define NUM_PRESETS 4
+#define NUM_PROFILES 2
+#define NUM_BAGS 6
 
 struct Preset {
     char name[12];
@@ -11,6 +13,26 @@ struct Preset {
     uint8_t targetS;     // target shot time (ring full)
     uint8_t greenEndS;   // green until this second
     uint8_t orangeEndS;  // orange until this second, red after
+};
+
+// per-machine calibration (Rocket / VBM): one timer per machine, same firmware
+struct Profile {
+    char name[12];
+    float vibThresh;
+    float pumpRatioMin;
+    uint8_t pumpFilter;
+    float shotLvl, refillLvl;
+    uint16_t shotLvlN, refillLvlN;
+    float baseline;          // usual pump vibration of a shot (drift warning)
+    uint16_t baselineN;
+};
+
+struct Bag {                 // a bag of beans
+    char name[24];
+    char roaster[16];
+    uint32_t roastEpoch;     // roast date (0 = unknown)
+    uint16_t sizeG;          // bag size in grams (0 = unknown)
+    uint32_t usedDg;         // dose used so far, 0.1 g
 };
 
 struct Settings {
@@ -69,6 +91,32 @@ struct Settings {
     float refillLvl;         // learned average vibration of refills / flushes > flushUnderS
     uint16_t shotLvlN;
     uint16_t refillLvlN;
+    // ---- added in cyd-r5 ----
+    uint8_t profile;         // which machine this timer is on (index into prof)
+    Profile prof[NUM_PROFILES];
+    uint8_t stopPct;         // stop threshold = start threshold x this % (hysteresis)
+    float grinderLvl;        // loudest grinder vibration seen in calibration (0 = not measured)
+    float baseline;          // usual pump vibration of a shot (active profile)
+    uint16_t baselineN;
+    uint8_t driftWarn;       // 1 = warn when the pump vibration drifts
+    uint8_t digitSize;       // 0 normal, 1 huge
+    uint8_t countdown;       // 1 = count down to the target
+    uint8_t preBeepS;        // beep this many seconds before the target (0 = off)
+    uint8_t resultHoldS;     // keep the result this long (0 = until the next shot or a tap)
+    uint8_t coolFlushS;      // cooling-flush timer length
+    uint8_t bfCycles;        // backflush guide: cycles per phase
+    uint8_t bfOnS;
+    uint8_t bfOffS;
+    uint8_t setupAdvanced;   // Setup shows all rows
+    Bag bags[NUM_BAGS];
+    uint8_t activeBag;       // 255 = none
+    char apPass[16];         // setup hotspot password (random per timer)
+    uint8_t mqttOn;
+    char mqttHost[40];
+    uint16_t mqttPort;
+    char mqttUser[24];
+    char mqttPass[32];
+    uint8_t sdLog;           // also log to the microSD card when one is fitted
 };
 
 struct Counters {
@@ -94,6 +142,15 @@ namespace Store {
     int zoneOf(float t);
     // colour for a finished shot: 0 on target, 1 a bit off, 2 well off
     int resultZoneOf(float t);
+    // machine profiles: save the active calibration into its slot / switch
+    void storeProfile();
+    void switchProfile(uint8_t i);
+    const char* machineName();
+    String hostName();       // e61-rocket (mDNS / Wi-Fi host name)
+    String apSsid();         // E61-Rocket-1A2B
+    // beans
+    const Bag* bag();        // active bag or nullptr
+    int daysOffRoast();      // -1 = unknown
     // Wi-Fi credentials live apart from the settings blob
     String wifiSsid();
     String wifiPass();

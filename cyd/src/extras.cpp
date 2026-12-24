@@ -137,6 +137,7 @@ void beep(Beep b) {
     static const Note READY[] = {{1500, 100}, {0, 40}, {2000, 100}, {0, 40}, {2600, 160}};
     static const Note SAVED[] = {{2200, 50}, {0, 30}, {2800, 60}};
     static const Note ERR[] = {{400, 250}};
+    static const Note PRE[] = {{2600, 35}, {0, 90}, {2600, 35}};
     switch(b) {
         case B_CLICK: play(CLICK, 1, false); break;
         case B_START: play(START, 1, false); break;
@@ -145,6 +146,7 @@ void beep(Beep b) {
         case B_READY: play(READY, 5, false); break;
         case B_SAVED: play(SAVED, 3, false); break;
         case B_ERROR: play(ERR, 1, false); break;
+        case B_PRE: play(PRE, 3, false); break;
     }
 }
 

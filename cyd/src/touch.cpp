@@ -1,12 +1,59 @@
 #include "touch.h"
 #include "config.h"
 #include "settings.h"
-#include <SPI.h>
-#include <XPT2046_Touchscreen.h>
 
 namespace {
-    SPIClass touchSpi(VSPI);
-    XPT2046_Touchscreen ts(PIN_TOUCH_CS, PIN_TOUCH_IRQ);
+    // The XPT2046 is read by toggling the pins in software ("bit-bang"), so
+    // the ESP32's second SPI unit is free for the microSD card. Same command
+    // sequence and averaging as the PaulStoffregen library used before, so
+    // saved touch calibrations stay valid.
+    inline void clk(bool v) { digitalWrite(PIN_TOUCH_CLK, v); }
+
+    uint16_t xfer(uint8_t cmd) {
+        // send the 8-bit command, then clock in 16 bits of the answer
+        for(int i = 7; i >= 0; i--) {
+            digitalWrite(PIN_TOUCH_MOSI, (cmd >> i) & 1);
+            delayMicroseconds(1);
+            clk(1); delayMicroseconds(1); clk(0);
+        }
+        digitalWrite(PIN_TOUCH_MOSI, 0);
+        uint16_t v = 0;
+        for(int i = 0; i < 16; i++) {
+            clk(1); delayMicroseconds(1);
+            v = (v << 1) | digitalRead(PIN_TOUCH_MISO);
+            clk(0); delayMicroseconds(1);
+        }
+        return (v >> 3) & 0x0FFF;
+    }
+
+    int16_t bestTwoAvg(int16_t x, int16_t y, int16_t z) {
+        int16_t da = abs(x - y), db = abs(x - z), dc = abs(z - y);
+        if(da <= db && da <= dc) return (x + y) >> 1;
+        if(db <= da && db <= dc) return (x + z) >> 1;
+        return (y + z) >> 1;
+    }
+
+    // one reading: pressure, then x/y three times each (x = 0x91, y = 0xD1)
+    bool readRaw(int& x, int& y, int& z) {
+        digitalWrite(PIN_TOUCH_CS, LOW);
+        int z1 = xfer(0xB1);
+        int z2 = xfer(0xC1);
+        z = z1 + 4095 - z2;
+        if(z < 400) {
+            xfer(0xD0);                  // power down, pen interrupt on
+            digitalWrite(PIN_TOUCH_CS, HIGH);
+            return false;
+        }
+        xfer(0x91);                      // first X is always noisy
+        int16_t d[6];
+        d[0] = xfer(0x91); d[1] = xfer(0xD1);
+        d[2] = xfer(0x91); d[3] = xfer(0xD1);
+        d[4] = xfer(0x91); d[5] = xfer(0xD0);
+        digitalWrite(PIN_TOUCH_CS, HIGH);
+        x = bestTwoAvg(d[0], d[2], d[4]);
+        y = bestTwoAvg(d[1], d[3], d[5]);
+        return true;
+    }
     const int W = 320, H = 240;
     uint8_t rot = 0;
 
@@ -43,9 +90,13 @@ namespace {
 namespace Touch {
 
 void begin() {
-    touchSpi.begin(PIN_TOUCH_CLK, PIN_TOUCH_MISO, PIN_TOUCH_MOSI, PIN_TOUCH_CS);
-    ts.begin(touchSpi);
-    ts.setRotation(1);
+    pinMode(PIN_TOUCH_CS, OUTPUT);
+    digitalWrite(PIN_TOUCH_CS, HIGH);
+    pinMode(PIN_TOUCH_CLK, OUTPUT);
+    digitalWrite(PIN_TOUCH_CLK, LOW);
+    pinMode(PIN_TOUCH_MOSI, OUTPUT);
+    pinMode(PIN_TOUCH_MISO, INPUT);
+    pinMode(PIN_TOUCH_IRQ, INPUT);
     if(Store::s.touchCalOk) memcpy(cal, Store::s.touchCal, sizeof(cal));
     else useDefaultCalibration();
     rot = Store::s.rotation & 1;
@@ -56,12 +107,11 @@ void useDefaultCalibration() { memcpy(cal, DEF_CAL, sizeof(cal)); }
 void setRotation(uint8_t r) { rot = r & 1; }
 
 bool raw(int& rx, int& ry) {
-    if(!ts.touched()) return false;
-    TS_Point p = ts.getPoint();
-    if(p.z < 250) return false;
-    rx = p.x;
-    ry = p.y;
-    return true;
+    // pen interrupt line is low while the screen is pressed: skip the
+    // SPI reads when nobody is touching it
+    if(digitalRead(PIN_TOUCH_IRQ) == HIGH) return false;
+    int z;
+    return readRaw(rx, ry, z);
 }
 
 bool solveCalibration(const int sx[3], const int sy[3], const int rx[3], const int ry[3]) {

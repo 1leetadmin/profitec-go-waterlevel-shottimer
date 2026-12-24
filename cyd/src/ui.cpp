@@ -9,6 +9,7 @@
 #include "touch.h"
 #include "extras.h"
 #include "net.h"
+#include "storage.h"
 #include <TFT_eSPI.h>
 #include <time.h>
 #include "../../include/logo.h"
@@ -87,7 +88,7 @@ namespace {
     // ---------- pages and modes ----------
     enum Page { HOME, STATS, HISTORY, SERVICE, WIFI, SETUP, NUM_PAGES };
     const char* TAB_NAMES[] = {"Home", "Stats", "Log", "Service", "Wi-Fi", "Setup"};
-    enum Mode { M_PAGE, M_EDIT, M_CALIB, M_TOUCHCAL };
+    enum Mode { M_PAGE, M_EDIT, M_CALIB, M_TOUCHCAL, M_METER, M_COOL, M_BF, M_DETAIL };
     Page page = HOME;
     Mode mode = M_PAGE;
     int histTop = 0, histSel = 0;
@@ -116,6 +117,7 @@ namespace {
     // shot beeps
     Shot::State prevState = Shot::IDLE;
     bool targetBeeped = false;
+    bool preBeeped = false;
 
     // +/- auto repeat
     int repeatDir = 0;
@@ -126,14 +128,23 @@ namespace {
         toastUntil = millis() + ms;
     }
 
-    // ---------- auto-calibration (vibration) ----------
+    // ---------- auto-calibration wizard (vibration) ----------
+    // quiet 6 s -> grinder (optional) -> three pump runs -> result
+    enum CalPhase { CP_QUIET, CP_GRIND_WAIT, CP_GRIND, CP_PUMP_WAIT, CP_PUMP, CP_PUMP_STOP, CP_DONE, CP_FAIL };
     struct Calib {
-        int phase;          // 0 quiet, 1 wait pump, 2 measure pump, 3 result, 4 failed
+        int phase;
         uint32_t phaseStart;
         uint32_t seq;
-        float noiseMax, noiseSum; int noiseN;
+        float noiseMax;
+        float grindMax, grindRatioSum; int grindN;
+        int run;                    // pump run 0..2
         float pumpSum, ratioSum; int pumpN;
+        float runLvl[3], runRatio[3];
+        uint32_t quietSince;
         float newThresh, newRatio;
+        uint8_t newFilter;
+        float spread;               // how much the three runs differ (0.1 = 10 %)
+        const char* why;
     } cal;
 
     void calibStart() {
@@ -142,40 +153,84 @@ namespace {
         mode = M_CALIB;
     }
 
+    void calPhase(int ph) { cal.phase = ph; cal.phaseStart = millis(); cal.quietSince = 0; }
+
+    float calTrigger() { return max(cal.noiseMax * 3.0f, 0.03f); }
+
+    void calibFinish() {
+        float pmin = 1e9, pmax = 0, psum = 0, rsum = 0;
+        for(int i = 0; i < 3; i++) {
+            pmin = min(pmin, cal.runLvl[i]); pmax = max(pmax, cal.runLvl[i]);
+            psum += cal.runLvl[i]; rsum += cal.runRatio[i];
+        }
+        float pavg = psum / 3, ravg = rsum / 3;
+        cal.spread = pavg > 0 ? (pmax - pmin) / pavg : 1;
+        float noise = cal.noiseMax;
+        if(pmin < noise * 2.0f) { cal.why = "Pump not much louder than quiet"; calPhase(CP_FAIL); Extras::beep(Extras::B_ERROR); return; }
+        // 30 % of the way from the quiet level to the weakest pump run
+        float th = noise + 0.3f * (pmin - noise);
+        th = max(th, noise * 1.5f);
+        cal.newFilter = Store::s.pumpFilter;
+        cal.newRatio = constrain(ravg * 0.5f, 0.05f, 0.9f);
+        if(cal.grindN) {
+            float g = cal.grindMax;
+            float gr = cal.grindRatioSum / cal.grindN;
+            if(g > th * 0.8f) {
+                if(pmin > g * 1.3f) {
+                    th = g + 0.3f * (pmin - g);        // above the grinder, below the pump
+                } else {
+                    // as loud as the pump: tell them apart by the 50 Hz hum
+                    cal.newFilter = 1;
+                    cal.newRatio = constrain((gr + ravg) / 2, 0.05f, 0.9f);
+                    if(ravg < gr * 1.3f) cal.why = "Grinder looks like the pump: move the sensor";
+                }
+            }
+        }
+        cal.newThresh = max(th, 0.02f);
+        calPhase(CP_DONE);
+        Extras::beep(Extras::B_SAVED);
+    }
+
     void calibStep() {
         VibWindow w;
         if(!Imu::latest(w, cal.seq)) return;
         uint32_t t = millis() - cal.phaseStart;
         switch(cal.phase) {
-            case 0:
-                if(t > 1000) {   // let hands settle after the tap
-                    cal.noiseSum += w.level; cal.noiseN++;
-                    if(w.level > cal.noiseMax) cal.noiseMax = w.level;
-                }
-                if(t > 6000) { cal.phase = 1; cal.phaseStart = millis(); }
+            case CP_QUIET:
+                if(t > 1000 && w.level > cal.noiseMax) cal.noiseMax = w.level;   // let hands settle
+                if(t > 6000) calPhase(CP_GRIND_WAIT);
                 break;
-            case 1: {
-                float trigger = max(cal.noiseMax * 3.0f, 0.03f);
-                if(w.level > trigger) { cal.phase = 2; cal.phaseStart = millis(); }
-                else if(t > 30000) { cal.phase = 4; Extras::beep(Extras::B_ERROR); }
+            case CP_GRIND_WAIT:
+                if(w.level > calTrigger()) calPhase(CP_GRIND);
+                else if(t > 30000) calPhase(CP_PUMP_WAIT);     // no grinder: carry on
                 break;
-            }
-            case 2:
-                if(t > 500) {
-                    cal.pumpSum += w.level; cal.ratioSum += w.pumpRatio; cal.pumpN++;
-                }
+            case CP_GRIND:
+                if(w.level > cal.grindMax) cal.grindMax = w.level;
+                cal.grindRatioSum += w.pumpRatio; cal.grindN++;
+                if(t > 4000) { Extras::beep(Extras::B_CLICK); calPhase(CP_PUMP_STOP); }
+                break;
+            case CP_PUMP_WAIT:
+                if(w.level > calTrigger() && (!cal.grindN || w.level > cal.grindMax * 0.5f || t > 3000)) calPhase(CP_PUMP);
+                else if(t > 45000) { cal.why = "No pump seen"; calPhase(CP_FAIL); Extras::beep(Extras::B_ERROR); }
+                break;
+            case CP_PUMP:
+                if(t > 500) { cal.pumpSum += w.level; cal.ratioSum += w.pumpRatio; cal.pumpN++; }
                 if(t > 4500) {
-                    float pump = cal.pumpN ? cal.pumpSum / cal.pumpN : 0;
-                    float noise = cal.noiseMax;
-                    float th = noise + 0.3f * (pump - noise);
-                    if(th < noise * 1.5f) th = noise * 1.5f;
-                    if(th < 0.02f) th = 0.02f;
-                    cal.newThresh = th;
-                    float ratio = cal.pumpN ? cal.ratioSum / cal.pumpN : 0;
-                    cal.newRatio = constrain(ratio * 0.5f, 0.05f, 0.9f);
-                    cal.phase = pump > noise * 2.0f ? 3 : 4;
-                    Extras::beep(cal.phase == 3 ? Extras::B_SAVED : Extras::B_ERROR);
+                    cal.runLvl[cal.run] = cal.pumpN ? cal.pumpSum / cal.pumpN : 0;
+                    cal.runRatio[cal.run] = cal.pumpN ? cal.ratioSum / cal.pumpN : 0;
+                    cal.pumpSum = cal.ratioSum = 0; cal.pumpN = 0;
+                    cal.run++;
+                    Extras::beep(Extras::B_CLICK);
+                    if(cal.run >= 3) calibFinish();
+                    else calPhase(CP_PUMP_STOP);
                 }
+                break;
+            case CP_PUMP_STOP:
+                // wait until it is quiet again for 1.5 s
+                if(w.level < calTrigger()) {
+                    if(!cal.quietSince) cal.quietSince = millis();
+                    if(millis() - cal.quietSince > 1500) calPhase(CP_PUMP_WAIT);
+                } else cal.quietSince = 0;
                 break;
         }
     }
@@ -189,8 +244,8 @@ namespace {
     uint32_t tcReleasedAt = 0;
 
     // ---------- settings list ----------
-    enum ItemType { T_FLOAT, T_U8, T_U16, T_ENUM, T_ACTION };
-    enum Action { A_NONE, A_CALIB, A_TOUCHCAL, A_WIFI, A_BEEP, A_RESTART };
+    enum ItemType { T_FLOAT, T_U8, T_U16, T_ENUM, T_ACTION, T_DG };
+    enum Action { A_NONE, A_CALIB, A_TOUCHCAL, A_WIFI, A_BEEP, A_RESTART, A_METER, A_CLEARDRIFT };
     struct Item {
         const char* name;
         ItemType type;
@@ -207,31 +262,54 @@ namespace {
     const char* ROT_NAMES[] = {"Normal", "Upside down"};
     const char* BEEP_NAMES[] = {"Off", "Quiet", "Loud"};
     const char* AUTOB_NAMES[] = {"Off", "On", "On (rev)"};
+    const char* SHOW_NAMES[] = {"Basic", "All (advanced)"};
     const char* presetNames[NUM_PRESETS];
+    const char* profileNames[NUM_PROFILES];
+    char bagLabel[NUM_BAGS + 1][24];
+    const char* bagNames[NUM_BAGS + 1];
+    uint8_t uiProfile = 0;         // edited copy: switching runs Store::switchProfile
+    uint8_t uiBag = 0;             // 0 = none, 1.. = bag
 
     Item items[] = {
+        {"Show", T_ENUM, &Store::s.setupAdvanced, 0, 1, 1, SHOW_NAMES, 2, A_NONE, ""},
+        {"Machine", T_ENUM, &uiProfile, 0, NUM_PROFILES - 1, 1, profileNames, NUM_PROFILES, A_NONE, ""},
         {"Auto-calibrate", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_CALIB, ""},
+        {"Signal meter", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_METER, ""},
+        {"Recipe", T_ENUM, &Store::s.preset, 0, NUM_PRESETS - 1, 1, presetNames, NUM_PRESETS, A_NONE, ""},
+        {"Target time", T_U8, nullptr, 10, 60, 1, nullptr, 0, A_NONE, " s"},
+        {"Bean bag", T_ENUM, &uiBag, 0, NUM_BAGS, 1, bagNames, NUM_BAGS + 1, A_NONE, ""},
+        {"Huge digits", T_ENUM, &Store::s.digitSize, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Count down", T_ENUM, &Store::s.countdown, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Beep before", T_U8, &Store::s.preBeepS, 0, 10, 1, nullptr, 0, A_NONE, " s"},
+        {"Beeps", T_ENUM, &Store::s.beep, 0, 2, 1, BEEP_NAMES, 3, A_NONE, ""},
+        {"Brightness", T_U8, &Store::s.brightness, 5, 100, 5, nullptr, 0, A_NONE, " %"},
+        {"Wi-Fi setup", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_WIFI, ""},
+        // ---- advanced ----
         {"Threshold", T_FLOAT, &Store::s.vibThresh, 0.02f, 20.0f, 0, nullptr, 0, A_NONE, ""},
+        {"Stop at", T_U8, &Store::s.stopPct, 30, 100, 5, nullptr, 0, A_NONE, " %"},
         {"Pump filter", T_ENUM, &Store::s.pumpFilter, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"Filter min", T_FLOAT, &Store::s.pumpRatioMin, 0.05f, 0.9f, 0.05f, nullptr, 0, A_NONE, ""},
         {"Start delay", T_U16, &Store::s.startDebounceMs, 0, 5000, 250, nullptr, 0, A_NONE, " ms"},
         {"Stop delay", T_U16, &Store::s.stopDelayMs, 250, 5000, 250, nullptr, 0, A_NONE, " ms"},
         {"Flush under", T_U8, &Store::s.flushUnderS, 0, 30, 1, nullptr, 0, A_NONE, " s"},
-        {"Alert at", T_U8, &Store::s.alertS, 0, 60, 1, nullptr, 0, A_NONE, " s"},
         {"Refill over", T_U8, &Store::s.maxShotS, 0, 120, 5, nullptr, 0, A_NONE, " s"},
         {"Learn refills", T_ENUM, &Store::s.learnRefill, 0, 1, 1, OFFON, 2, A_NONE, ""},
-        {"Recipe", T_ENUM, &Store::s.preset, 0, NUM_PRESETS - 1, 1, presetNames, NUM_PRESETS, A_NONE, ""},
-        {"Target time", T_U8, nullptr, 10, 60, 1, nullptr, 0, A_NONE, " s"},
+        {"Drift warning", T_ENUM, &Store::s.driftWarn, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Reset drift", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_CLEARDRIFT, ""},
+        {"Alert at", T_U8, &Store::s.alertS, 0, 60, 1, nullptr, 0, A_NONE, " s"},
+        {"Keep result", T_U8, &Store::s.resultHoldS, 0, 120, 5, nullptr, 0, A_NONE, " s"},
         {"Green until", T_U8, nullptr, 0, 60, 1, nullptr, 0, A_NONE, " s"},
         {"Orange until", T_U8, nullptr, 0, 60, 1, nullptr, 0, A_NONE, " s"},
         {"Zone style", T_ENUM, &Store::s.zoneStyle, 0, 1, 1, ZONE_NAMES, 2, A_NONE, ""},
         {"Zone window", T_U8, &Store::s.zoneWindowS, 1, 10, 1, nullptr, 0, A_NONE, " s"},
+        {"Cool flush", T_U8, &Store::s.coolFlushS, 1, 30, 1, nullptr, 0, A_NONE, " s"},
+        {"Backflush cycles", T_U8, &Store::s.bfCycles, 1, 10, 1, nullptr, 0, A_NONE, ""},
+        {"Backflush on", T_U8, &Store::s.bfOnS, 3, 30, 1, nullptr, 0, A_NONE, " s"},
+        {"Backflush off", T_U8, &Store::s.bfOffS, 3, 30, 1, nullptr, 0, A_NONE, " s"},
         {"Theme", T_ENUM, &Store::s.theme, 0, NUM_THEMES - 1, 1, THEME_NAMES, NUM_THEMES, A_NONE, ""},
-        {"Beeps", T_ENUM, &Store::s.beep, 0, 2, 1, BEEP_NAMES, 3, A_NONE, ""},
         {"Test beep", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_BEEP, ""},
         {"Status LED", T_ENUM, &Store::s.led, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"LED brightness", T_U8, &Store::s.ledBright, 5, 100, 5, nullptr, 0, A_NONE, " %"},
-        {"Brightness", T_U8, &Store::s.brightness, 5, 100, 5, nullptr, 0, A_NONE, " %"},
         {"Auto bright", T_ENUM, &Store::s.autoBright, 0, 2, 1, AUTOB_NAMES, 3, A_NONE, ""},
         {"Night dim", T_U8, &Store::s.nightDim, 0, 100, 5, nullptr, 0, A_NONE, " %"},
         {"Night from", T_U8, &Store::s.nightFrom, 0, 23, 1, nullptr, 0, A_NONE, " h"},
@@ -248,11 +326,20 @@ namespace {
         {"Descale days", T_U16, &Store::s.descaleDays, 0, 365, 5, nullptr, 0, A_NONE, ""},
         {"Gasket days", T_U16, &Store::s.gasketDays, 0, 730, 30, nullptr, 0, A_NONE, ""},
         {"Pump Hz", T_U8, &Store::s.pumpHz, 50, 60, 10, nullptr, 0, A_NONE, " Hz"},
-        {"Wi-Fi setup", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_WIFI, ""},
+        {"microSD log", T_ENUM, &Store::s.sdLog, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"Restart", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_RESTART, ""},
     };
     const int NUM_ITEMS = sizeof(items) / sizeof(items[0]);
+    const int NUM_BASIC = 13;           // the first rows above = Basic view
     int IDX_TARGET = -1, IDX_GREEN = -1, IDX_ORANGE = -1;
+    int nVisible() { return Store::s.setupAdvanced ? NUM_ITEMS : NUM_BASIC; }
+
+    // value being edited: a Setup row, or a one-off (weight of a shot)
+    uint16_t yieldScratch = 0;
+    Item yieldItem = {"Weight in cup", T_DG, &yieldScratch, 0, 1500, 5, nullptr, 0, A_NONE, " g"};
+    Item* editExtra = nullptr;          // non-null: editing this instead of items[menuIdx]
+    int editRecord = -1;                // record the weight goes to
+    Item& curItem() { return editExtra ? *editExtra : items[menuIdx]; }
 
     int itemIndex(const char* name) {
         for(int i = 0; i < NUM_ITEMS; i++) if(!strcmp(items[i].name, name)) return i;
@@ -266,6 +353,16 @@ namespace {
             IDX_ORANGE = itemIndex("Orange until");
         }
         for(int i = 0; i < NUM_PRESETS; i++) presetNames[i] = Store::s.presets[i].name;
+        for(int i = 0; i < NUM_PROFILES; i++) profileNames[i] = Store::s.prof[i].name;
+        uiProfile = Store::s.profile;
+        strlcpy(bagLabel[0], "None", sizeof(bagLabel[0]));
+        bagNames[0] = bagLabel[0];
+        for(int i = 0; i < NUM_BAGS; i++) {
+            const Bag& b = Store::s.bags[i];
+            strlcpy(bagLabel[i + 1], b.name[0] ? b.name : "(empty)", sizeof(bagLabel[i + 1]));
+            bagNames[i + 1] = bagLabel[i + 1];
+        }
+        uiBag = Store::s.activeBag < NUM_BAGS ? Store::s.activeBag + 1 : 0;
         Preset& p = Store::s.presets[Store::s.preset < NUM_PRESETS ? Store::s.preset : 0];
         items[IDX_TARGET].ptr = &p.targetS;
         items[IDX_GREEN].ptr = &p.greenEndS;
@@ -276,7 +373,7 @@ namespace {
         switch(it.type) {
             case T_FLOAT: return *(float*)it.ptr;
             case T_U8: case T_ENUM: return *(uint8_t*)it.ptr;
-            case T_U16: return *(uint16_t*)it.ptr;
+            case T_U16: case T_DG: return *(uint16_t*)it.ptr;
             default: return 0;
         }
     }
@@ -286,7 +383,7 @@ namespace {
         switch(it.type) {
             case T_FLOAT: *(float*)it.ptr = v; break;
             case T_U8: case T_ENUM: *(uint8_t*)it.ptr = (uint8_t)lroundf(v); break;
-            case T_U16: *(uint16_t*)it.ptr = (uint16_t)lroundf(v); break;
+            case T_U16: case T_DG: *(uint16_t*)it.ptr = (uint16_t)lroundf(v); break;
             default: break;
         }
     }
@@ -309,7 +406,13 @@ namespace {
             case T_FLOAT:
                 snprintf(b, sizeof(b), "%.2f", itemGet(it));
                 return b;
+            case T_DG:
+                if(itemGet(it) == 0) return "not weighed";
+                snprintf(b, sizeof(b), "%.1f g", itemGet(it) / 10.0f);
+                return b;
             default:
+                if(it.ptr == &Store::s.preBeepS && Store::s.preBeepS == 0) return "Off";
+                if(it.ptr == &Store::s.resultHoldS && Store::s.resultHoldS == 0) return "Until tap";
                 if(it.ptr == &Store::s.alertS && Store::s.alertS == 0) return "Off";
                 if(it.ptr == &Store::s.maxShotS && Store::s.maxShotS == 0) return "Off";
                 if(it.ptr == &Store::s.sleepMin && Store::s.sleepMin == 0) return "Never";
@@ -400,8 +503,7 @@ namespace {
 
     void updateBacklight() {
         Shot::State s = Shot::state();
-        bool busy = s == Shot::RUNNING || s == Shot::ARMING || s == Shot::RESULT || mode == M_CALIB ||
-                    mode == M_TOUCHCAL || mode == M_EDIT;
+        bool busy = s == Shot::RUNNING || s == Shot::ARMING || s == Shot::RESULT || mode != M_PAGE;
         uint32_t idleFor = millis() - lastWake;
         if(!busy && Store::s.sleepMin > 0 && idleFor > (uint32_t)Store::s.sleepMin * 60000UL) {
             isAsleep = true;
@@ -523,75 +625,423 @@ namespace {
     }
 
     // ---------- shot screen ----------
-    Rect R_RES_KIND = {236, 168, 80, 32};
-    Rect R_RES_DEL = {236, 204, 80, 32};
+    Rect R_STOP = {236, 196, 80, 40};
+    Rect R_STOP_BIG = {240, 4, 76, 40};
     int confirmDelete = -1;          // record index waiting for a second tap
+
+    // what the big number shows: elapsed, or seconds left in countdown mode
+    void timeText(float t, int target, char* big, size_t nb, char* small, size_t ns) {
+        if(Store::s.countdown && target && Shot::state() != Shot::RESULT) {
+            float left = target - t;
+            if(left > 0) {
+                snprintf(big, nb, "%d", (int)ceilf(left));
+                snprintf(small, ns, "to go");
+            } else {
+                snprintf(big, nb, "+%d", (int)(-left));
+                snprintf(small, ns, "over");
+            }
+            return;
+        }
+        int whole = (int)t;
+        snprintf(big, nb, "%d", whole);
+        snprintf(small, ns, ".%d s", (int)((t - whole) * 10) % 10);
+    }
+
     void drawShot(const Palette& p) {
-        Shot::State s = Shot::state();
         float t = Shot::elapsedS();
         const Preset& pr = Store::preset();
-        uint16_t col = s == Shot::RESULT ? resultColor(p, t) : zoneColor(p, t);
-        const int cx = 114, cy = 120, r = 112;
+        uint16_t col = zoneColor(p, t);
         float frac = pr.targetS ? t / pr.targetS : 0;
+        char big[12], small[12], b[40];
+        timeText(t, pr.targetS, big, sizeof(big), small, sizeof(small));
 
-        if(Store::s.theme == 2) {
-            // Digits theme: no ring, huge coloured number, bar underneath
-            spr.fillRect(8, 214, 212, 10, p.track);
-            spr.fillRect(8, 214, (int)(212 * constrain(frac, 0.0f, 1.0f)), 10, col);
+        if(Store::s.digitSize) {
+            // huge digits for reading across the kitchen: number fills the screen
+            spr.setTextDatum(MC_DATUM);
+            spr.setTextColor(Store::s.theme == 0 ? p.fg : col, p.bg);
+            spr.setTextSize(3);
+            spr.drawString(big, W / 2 - 10, 104, 7);   // ~144 px tall
+            spr.setTextSize(1);
+            spr.setTextColor(p.dim, p.bg);
+            spr.drawString(small, W / 2, 196, 4);
+            spr.fillRect(8, 222, W - 16, 12, p.track);
+            spr.fillRect(8, 222, (int)((W - 16) * constrain(frac, 0.0f, 1.0f)), 12, col);
+            button(R_STOP_BIG, "Stop", p.button, p.fg);
         } else {
-            drawRing(cx, cy, r, 16, frac, col, p);
+            const int cx = 114, cy = 120, r = 112;
+            if(Store::s.theme == 2) {
+                spr.fillRect(8, 214, 212, 10, p.track);
+                spr.fillRect(8, 214, (int)(212 * constrain(frac, 0.0f, 1.0f)), 10, col);
+            } else {
+                drawRing(cx, cy, r, 16, frac, col, p);
+            }
+            spr.setTextDatum(MC_DATUM);
+            spr.setTextColor(Store::s.theme == 2 ? col : p.fg, p.bg);
+            spr.setTextSize(2);
+            spr.drawString(big, cx, cy - 8, 7);       // 7-segment digits, ~96 px tall
+            spr.setTextSize(1);
+            spr.setTextColor(p.dim, p.bg);
+            spr.drawString(small, cx, cy + 56, 4);
+            // right-hand panel
+            const int ix = 236, iw = W - ix - 4;
+            spr.setTextDatum(TL_DATUM);
+            spr.setTextColor(p.fg, p.bg);
+            spr.drawString(pr.name, ix, 6, 2);
+            spr.setTextColor(p.dim, p.bg);
+            snprintf(b, sizeof(b), "%.0fg > %.0fg", pr.doseDg / 10.0f, pr.yieldDg / 10.0f);
+            spr.drawString(b, ix, 24, 2);
+            snprintf(b, sizeof(b), "target %ds", pr.targetS);
+            spr.drawString(b, ix, 42, 2);
+            drawGraph(ix, 64, iw, 100, p);
+            button(R_STOP, "Stop", p.button, p.fg, 4);
         }
+        // first drip / manual hints
+        spr.setTextDatum(TL_DATUM);
+        float d = Shot::dripS();
+        spr.setTextColor(d > 0 ? p.accent : p.dim, p.bg);
+        if(d > 0) snprintf(b, sizeof(b), "drip %.1fs", d);
+        else snprintf(b, sizeof(b), "%s", Shot::manual() ? "manual: tap Stop" : "tap = first drip");
+        if(Store::s.digitSize) spr.drawString(b, 6, 6, 2);
+        else spr.drawString(b, 236, 172, 1);
+        if(Shot::state() == Shot::ARMING) {
+            spr.setTextColor(p.dim, p.bg);
+            spr.drawString("starting...", Store::s.digitSize ? 6 : 236, Store::s.digitSize ? 24 : 182, Store::s.digitSize ? 2 : 1);
+        }
+    }
 
-        char b[24];
-        int whole = (int)t;
-        snprintf(b, sizeof(b), "%d", whole);
-        spr.setTextDatum(MC_DATUM);
-        spr.setTextColor(Store::s.theme == 2 ? col : p.fg, p.bg);
-        spr.setTextSize(2);
-        spr.drawString(b, cx, cy - 8, 7);       // 7-segment digits, ~96 px tall
-        spr.setTextSize(1);
-        snprintf(b, sizeof(b), ".%d s", (int)((t - whole) * 10) % 10);
+    // ---------- shot details (result screen and log) ----------
+    uint16_t dLvl[SHOT_MAX_S * 10];
+    uint8_t dRat[SHOT_MAX_S * 10];
+    int dN = 0;
+    int detailIdx = 0;               // record shown in M_DETAIL
+    Rect R_D_WEIGHT = {216, 4, 100, 42};
+    Rect R_D_KIND = {216, 52, 100, 42};
+    Rect R_D_DEL = {216, 100, 100, 42};
+    Rect R_D_CLOSE = {216, 196, 100, 40};
+    Rect R_D_TASTE[3] = {{4, 196, 68, 40}, {76, 196, 68, 40}, {148, 196, 64, 40}};
+    const char* TASTE_LABEL[3] = {"Sour", "Good", "Bitter"};
+
+    // vibration recording with threshold, target and first-drip marks
+    void drawRecording(int x, int y, int w, int h, const uint16_t* lvl, int n, const ShotRecord& r, const Palette& p) {
+        spr.drawRect(x, y, w, h, p.track);
+        if(n < 2) {
+            spr.setTextDatum(MC_DATUM);
+            spr.setTextColor(p.dim, p.bg);
+            spr.drawString("no recording", x + w / 2, y + h / 2, 2);
+            return;
+        }
+        float top = Store::s.vibThresh * 3;
+        for(int i = 0; i < n; i++) top = max(top, lvl[i] / 100.0f);
+        int cols = w - 2;
+        auto yOf = [&](float v) { return y + h - 1 - (int)((h - 2) * constrain(v / top, 0.0f, 1.0f)); };
+        int ty = yOf(Store::s.vibThresh);
+        for(int xx = x + 1; xx < x + w - 1; xx += 3) spr.drawPixel(xx, ty, p.dim);
+        int prevY = -1;
+        for(int i = 0; i < cols; i++) {
+            int a = (long)i * n / cols, bnd = max(a + 1, (int)((long)(i + 1) * n / cols));
+            float m = 0;
+            for(int k = a; k < bnd && k < n; k++) m = max(m, lvl[k] / 100.0f);
+            int yy = yOf(m);
+            spr.drawFastVLine(x + 1 + i, yy, y + h - 1 - yy, p.button);
+            if(prevY >= 0) spr.drawLine(x + i, prevY, x + 1 + i, yy, p.accent);
+            prevY = yy;
+        }
+        auto mark = [&](float s, uint16_t c) {
+            int idx = (int)(s * 10);
+            if(idx <= 0 || idx >= n) return;
+            int xx = x + 1 + (long)idx * cols / n;
+            spr.drawFastVLine(xx, y + 1, h - 2, c);
+        };
+        if(r.targetS) mark(r.targetS, p.orange);
+        if(r.dripDs) mark(r.dripDs / 10.0f, p.green);
+    }
+
+    void drawDetail(const Palette& p, const ShotRecord& r, const uint16_t* lvl, int n, bool live) {
+        char b[48];
+        float t = r.durationDs / 10.0f;
+        bool fl = r.flush;
+        uint16_t col = fl ? p.dim : (r.targetS ? zoneIdxColor(p, fabsf(t - r.targetS) <= max(1, (int)Store::s.zoneWindowS) ? 0 :
+                       fabsf(t - r.targetS) <= 2 * max(1, (int)Store::s.zoneWindowS) ? 1 : 2) : p.fg);
+        if(Store::s.theme == 0 && !fl) col = p.accent;
+        if(Store::s.zoneStyle == 1 && !fl && Store::s.theme) col = resultColor(p, t);
+        spr.setTextDatum(TL_DATUM);
+        spr.setTextColor(col, p.bg);
+        snprintf(b, sizeof(b), "%d", (int)t);
+        spr.drawString(b, 6, 4, 7);
+        int wx = 6 + spr.textWidth(b, 7);
+        snprintf(b, sizeof(b), ".%d s", r.durationDs % 10);
+        spr.drawString(b, wx + 2, 28, 4);
         spr.setTextColor(p.dim, p.bg);
-        spr.drawString(b, cx, cy + 56, 4);
+        if(fl) {
+            spr.drawString(live ? Shot::lastKind() : (r.flags & REC_REFILL ? "Refill" : "Flush"), 120, 6, 4);
+        } else {
+            snprintf(b, sizeof(b), "score %d", r.score);
+            spr.setTextColor(p.fg, p.bg);
+            spr.drawString(b, 120, 4, 4);
+            spr.setTextColor(p.dim, p.bg);
+            snprintf(b, sizeof(b), "steady %d%%", r.steadiness);
+            spr.drawString(b, 120, 32, 2);
+        }
+        int y = 58;
+        spr.setTextColor(p.dim, p.bg);
+        if(!fl) {
+            if(r.dripDs) { snprintf(b, sizeof(b), "first drip %.1f s", r.dripDs / 10.0f); spr.drawString(b, 6, y, 2); y += 16; }
+            if(r.yieldDg) {
+                snprintf(b, sizeof(b), "%.1f g in  %.1f g out  1:%.1f", r.doseDg / 10.0f, r.yieldDg / 10.0f,
+                         r.doseDg ? (float)r.yieldDg / r.doseDg : 0);
+            } else {
+                snprintf(b, sizeof(b), "%.1f g in, target %d s", r.doseDg / 10.0f, r.targetS);
+            }
+            spr.drawString(b, 6, y, 2); y += 16;
+            if(r.bean[0]) {
+                if(r.roastDays >= 0) snprintf(b, sizeof(b), "%.18s  %dd off roast", r.bean, r.roastDays);
+                else snprintf(b, sizeof(b), "%.24s", r.bean);
+                spr.drawString(b, 6, y, 2); y += 16;
+            }
+            spr.setTextColor(p.accent, p.bg);
+            spr.drawString(Shot::grindHint(r), 6, y, 2);
+        } else if(live) {
+            spr.drawString("Not counted as a shot.", 6, y, 2); y += 16;
+            spr.drawString("Wrong? Tap Make shot.", 6, y, 2);
+        }
+        drawRecording(6, 124, 204, 66, lvl, n, r, p);
+        // buttons
+        if(!fl) {
+            snprintf(b, sizeof(b), "%s", r.yieldDg ? "Weight" : "Weight?");
+            button(R_D_WEIGHT, b, p.button, p.fg);
+            for(int i = 0; i < 3; i++) {
+                bool on = r.taste == i + 1;
+                uint16_t bg = on ? (i == 1 ? p.green : p.orange) : p.button;
+                button(R_D_TASTE[i], TASTE_LABEL[i], bg, on ? p.ink : p.fg);
+            }
+        }
+        button(R_D_KIND, fl ? "Make shot" : "Make flush", p.button, p.fg);
+        int idx = live ? 0 : detailIdx;
+        bool sure = confirmDelete == idx && (int32_t)(millis() - confirmUntil) < 0;
+        button(R_D_DEL, sure ? "Sure?" : "Delete", sure ? p.red : p.button, sure ? p.ink : p.fg);
+        button(R_D_CLOSE, live ? "Done" : "Back", p.accent, p.ink);
+    }
 
-        // right-hand panel
-        const int ix = 236, iw = W - ix - 4;
+    void drawResult(const Palette& p) {
+        const ShotRecord* r = Shot::last();
+        if(!r) return;
+        drawDetail(p, *r, Shot::recLevel(), Shot::recLen(), true);
+    }
+
+    void openDetail(int idx) {
+        ShotRecord r;
+        if(!Shot::history(idx, r)) return;
+        detailIdx = idx;
+        dN = 0;
+        if(r.traceId) Storage::readRun(r.traceId, dLvl, dRat, dN, SHOT_MAX_S * 10);
+        confirmDelete = -1;
+        mode = M_DETAIL;
+    }
+
+    void openWeight(int idx) {
+        ShotRecord r;
+        if(!Shot::history(idx, r)) return;
+        yieldScratch = r.yieldDg ? r.yieldDg : Store::preset().yieldDg;
+        editRecord = idx;
+        editExtra = &yieldItem;
+        mode = M_EDIT;
+    }
+
+    // ---------- signal meter ----------
+    float meterHist[100];
+    int meterN = 0;
+    uint32_t meterSeq = 0;
+    float meterPeak = 0, meterQuiet = 1e9;
+    uint32_t meterPeakAt = 0;
+    Rect R_METER_BACK = {8, 196, 100, 40};
+    Rect R_METER_RESET = {212, 196, 100, 40};
+
+    void meterStep() {
+        VibWindow w;
+        while(Imu::latest(w, meterSeq)) {
+            memmove(meterHist, meterHist + 1, sizeof(float) * 99);
+            meterHist[99] = w.level;
+            if(meterN < 100) meterN++;
+            if(w.level > meterPeak || millis() - meterPeakAt > 5000) { meterPeak = w.level; meterPeakAt = millis(); }
+            if(w.level < meterQuiet) meterQuiet = w.level;
+        }
+    }
+
+    void drawMeter(const Palette& p) {
+        drawHeader("Signal meter", p);
+        VibWindow w = Imu::peek();
+        float th = Store::s.vibThresh, stopTh = th * Store::s.stopPct / 100.0f;
+        float top = max(th * 4, meterPeak * 1.1f);
+        char b[48];
+        // big bar
+        const int bx = 8, by = 40, bw = W - 16, bh = 34;
+        spr.drawRect(bx, by, bw, bh, p.dim);
+        bool pump = w.level > th && (!Store::s.pumpFilter || w.pumpRatio >= Store::s.pumpRatioMin);
+        int fw = (int)((bw - 2) * constrain(w.level / top, 0.0f, 1.0f));
+        spr.fillRect(bx + 1, by + 1, fw, bh - 2, pump ? p.green : p.accent);
+        int tx = bx + 1 + (int)((bw - 2) * th / top);
+        int sx = bx + 1 + (int)((bw - 2) * stopTh / top);
+        spr.drawFastVLine(tx, by - 4, bh + 8, p.orange);
+        spr.drawFastVLine(sx, by + bh / 2, bh / 2 + 4, p.dim);
+        int pkx = bx + 1 + (int)((bw - 2) * constrain(meterPeak / top, 0.0f, 1.0f));
+        spr.drawFastVLine(pkx, by + 1, bh - 2, p.fg);
         spr.setTextDatum(TL_DATUM);
         spr.setTextColor(p.fg, p.bg);
-        spr.drawString(pr.name, ix, 6, 2);
+        snprintf(b, sizeof(b), "%.2f", w.level);
+        spr.drawString(b, 8, 80, 4);
         spr.setTextColor(p.dim, p.bg);
-        snprintf(b, sizeof(b), "%.0fg > %.0fg", pr.doseDg / 10.0f, pr.yieldDg / 10.0f);
-        spr.drawString(b, ix, 24, 2);
-        snprintf(b, sizeof(b), "target %ds", pr.targetS);
-        spr.drawString(b, ix, 42, 2);
-        if(s == Shot::RESULT) {
-            const ShotRecord* last = Shot::last();
-            if(Shot::lastWasFlush()) {
-                spr.setTextColor(p.dim, p.bg);
-                spr.drawString(Shot::lastKind(), ix, 70, 2);
-            } else if(last) {
-                spr.setTextColor(p.dim, p.bg);
-                spr.drawString("Score", ix, 66, 2);
-                spr.setTextColor(p.fg, p.bg);
-                snprintf(b, sizeof(b), "%d", last->score);
-                spr.drawString(b, ix, 82, 4);
-                spr.setTextColor(p.dim, p.bg);
-                snprintf(b, sizeof(b), "steady %d%%", last->steadiness);
-                spr.drawString(b, ix, 110, 2);
-            }
-            drawGraph(ix, 130, iw, 34, p);
-            bool fl = Shot::lastWasFlush();
-            button(R_RES_KIND, fl ? "Make shot" : "Make flush", p.button, p.fg);
-            bool sure = confirmDelete == 0 && (int32_t)(millis() - confirmUntil) < 0;
-            button(R_RES_DEL, sure ? "Sure?" : "Delete", sure ? p.red : p.button, sure ? p.ink : p.fg);
-        } else {
-            drawGraph(ix, 70, iw, 160, p);
+        snprintf(b, sizeof(b), "start %.2f  stop %.2f  peak(5s) %.2f", th, stopTh, meterPeak);
+        spr.drawString(b, 90, 80, 1);
+        snprintf(b, sizeof(b), "pump 50 Hz share %.0f%%   quietest %.2f", w.pumpRatio * 100, meterQuiet < 1e8 ? meterQuiet : 0);
+        spr.drawString(b, 90, 92, 1);
+        float snr = meterQuiet > 0.001f && meterQuiet < 1e8 ? meterPeak / meterQuiet : 0;
+        spr.setTextColor(snr > 6 ? p.green : snr > 3 ? p.orange : p.dim, p.bg);
+        snprintf(b, sizeof(b), "pump/quiet x%.1f %s", snr, snr > 6 ? "good spot" : snr > 3 ? "OK" : "");
+        spr.drawString(b, 8, 108, 2);
+        // last 10 s
+        const int gx = 8, gy = 128, gw = W - 16, gh = 62;
+        spr.drawRect(gx, gy, gw, gh, p.track);
+        int ty = gy + gh - 1 - (int)((gh - 2) * constrain(th / top, 0.0f, 1.0f));
+        for(int xx = gx + 1; xx < gx + gw - 1; xx += 3) spr.drawPixel(xx, ty, p.orange);
+        for(int i = 0; i < meterN; i++) {
+            float v = meterHist[100 - meterN + i];
+            int hgt = (int)((gh - 2) * constrain(v / top, 0.0f, 1.0f));
+            int x = gx + 1 + (100 - meterN + i) * (gw - 2) / 100;
+            spr.fillRect(x, gy + gh - 1 - hgt, max(1, (gw - 2) / 100), hgt, v > th ? p.green : p.accent);
         }
+        button(R_METER_BACK, "Back", p.button, p.fg);
+        button(R_METER_RESET, "Reset peak", p.button, p.fg);
+        spr.setTextDatum(BC_DATUM);
+        spr.setTextColor(p.dim, p.bg);
+        spr.drawString("Try spots: biggest x-number wins", W / 2, 234, 1);
+    }
+
+    // ---------- cooling flush ----------
+    uint32_t coolStart = 0;         // pump start (0 = waiting for the pump)
+    uint32_t coolDone = 0;
+    Rect R_COOL_BACK = {8, 196, 140, 40};
+
+    void coolStep() {
+        bool pump = Shot::pumpActive();
+        if(!coolStart && pump) coolStart = millis();
+        if(coolStart && !coolDone && millis() - coolStart >= Store::s.coolFlushS * 1000UL) {
+            coolDone = millis();
+            Extras::beep(Extras::B_TARGET);
+        }
+        if(coolDone && !pump && millis() - coolDone > 1500) {
+            mode = M_PAGE;
+            if(Shot::lastWasFlush()) Shot::dismissResult();
+            showToast("Group cooled", 1500);
+        }
+        if(coolStart && !pump && !coolDone && millis() - Shot::lastPumpMs() > 1500) {
+            coolStart = 0;                   // stopped early: start again
+        }
+    }
+
+    void drawCool(const Palette& p) {
+        drawHeader("Cooling flush", p);
+        char b[32];
+        spr.setTextDatum(MC_DATUM);
+        if(!coolStart) {
+            spr.setTextColor(p.fg, p.bg);
+            spr.drawString("Start the pump now", W / 2, 80, 4);
+            spr.setTextColor(p.dim, p.bg);
+            snprintf(b, sizeof(b), "flush %d s, then stop", Store::s.coolFlushS);
+            spr.drawString(b, W / 2, 112, 2);
+        } else if(!coolDone) {
+            float left = Store::s.coolFlushS - (millis() - coolStart) / 1000.0f;
+            snprintf(b, sizeof(b), "%d", (int)ceilf(max(0.0f, left)));
+            spr.setTextColor(p.orange, p.bg);
+            spr.setTextSize(2);
+            spr.drawString(b, W / 2, 110, 7);
+            spr.setTextSize(1);
+        } else {
+            spr.setTextColor(p.green, p.bg);
+            spr.drawString("STOP now", W / 2, 100, 4);
+        }
+        button(R_COOL_BACK, "Cancel", p.button, p.fg);
+    }
+
+    // ---------- backflush guide ----------
+    // phase 0: detergent, ready?  1: detergent cycles  2: rinse, ready?  3: rinse cycles  4: done
+    int bfPhase = 0, bfCycle = 0;
+    bool bfOn = false;
+    uint32_t bfStepAt = 0;
+    Rect R_BF_LEFT = {8, 196, 140, 40};
+    Rect R_BF_RIGHT = {172, 196, 140, 40};
+
+    void bfStep() {
+        if(bfPhase != 1 && bfPhase != 3) return;
+        uint32_t len = (bfOn ? Store::s.bfOnS : Store::s.bfOffS) * 1000UL;
+        if(millis() - bfStepAt < len) return;
+        bfStepAt = millis();
+        if(bfOn) {
+            bfOn = false;
+            Extras::beep(Extras::B_END);             // "pump off"
+            bfCycle++;
+            if(bfCycle >= Store::s.bfCycles) {
+                bfPhase++;
+                if(bfPhase == 4) {
+                    Shot::serviceDone(Shot::BACKFLUSH);
+                    Extras::beep(Extras::B_SAVED);
+                }
+            }
+        } else {
+            bfOn = true;
+            Extras::beep(Extras::B_START);           // "pump on"
+        }
+    }
+
+    void drawBf(const Palette& p) {
+        drawHeader("Backflush guide", p);
+        char b[48];
+        spr.setTextDatum(TL_DATUM);
+        int y = 40;
+        auto line = [&](const char* s, uint16_t c, int font) {
+            spr.setTextColor(c, p.bg);
+            spr.drawString(s, 8, y, font);
+            y += font == 4 ? 28 : 18;
+        };
+        switch(bfPhase) {
+            case 0:
+                line("1. Blind basket in,", p.fg, 4);
+                line("   with backflush detergent.", p.fg, 2);
+                line("   Lock in the portafilter, tap Start.", p.dim, 2);
+                line("   Lift the lever when it says ON,", p.dim, 2);
+                line("   lower it when it says OFF.", p.dim, 2);
+                break;
+            case 2:
+                line("2. Rinse", p.fg, 4);
+                line("   Rinse the basket, put it back", p.fg, 2);
+                line("   without detergent, tap Start.", p.fg, 2);
+                break;
+            case 4:
+                line("Backflush done", p.green, 4);
+                line("Pull a flush and you're set.", p.fg, 2);
+                line("Marked done on the Service page.", p.dim, 2);
+                break;
+            default: {
+                float left = (bfOn ? Store::s.bfOnS : Store::s.bfOffS) - (millis() - bfStepAt) / 1000.0f;
+                snprintf(b, sizeof(b), "%s %d / %d", bfPhase == 1 ? "Detergent" : "Rinse", bfCycle + 1, Store::s.bfCycles);
+                line(b, p.dim, 4);
+                spr.setTextDatum(MC_DATUM);
+                spr.setTextColor(bfOn ? p.green : p.orange, p.bg);
+                spr.drawString(bfOn ? "PUMP ON" : "OFF", W / 2, 100, 4);
+                snprintf(b, sizeof(b), "%d", (int)ceilf(max(0.0f, left)));
+                spr.setTextColor(p.fg, p.bg);
+                spr.drawString(b, W / 2, 150, 7);
+                break;
+            }
+        }
+        button(R_BF_LEFT, bfPhase == 4 ? "Close" : "Cancel", p.button, p.fg);
+        if(bfPhase == 0 || bfPhase == 2) button(R_BF_RIGHT, "Start", p.green, p.ink);
     }
 
     // ---------- pages ----------
     Rect R_CLOCK = {0, 0, 172, 62};
     Rect R_RECIPE = {176, 6, 140, 92};
+    Rect R_START = {176, 104, 68, 44};
+    Rect R_COOL = {248, 104, 68, 44};
 
     void drawHome(const Palette& p) {
         char b[48];
@@ -653,15 +1103,28 @@ namespace {
             spr.setTextColor(p.dim, p.bg);
             spr.drawString("No shots yet", 10, 112, 4);
         }
-        // reminders
-        int y = 156;
-        for(int i = 0; i < Shot::NUM_SERVICE && y < 186; i++) {
-            if(Shot::serviceDue(i)) {
-                snprintf(b, sizeof(b), "! %s due", Shot::serviceName(i));
-                spr.setTextColor(p.orange, p.bg);
-                spr.drawString(b, 10, y, 2);
-                y += 16;
-            }
+        // bean bag
+        const Bag* bg = Store::bag();
+        if(bg) {
+            int d = Store::daysOffRoast();
+            if(d >= 0) snprintf(b, sizeof(b), "%.16s  %dd off roast", bg->name, d);
+            else snprintf(b, sizeof(b), "%.24s", bg->name);
+            spr.setTextColor(d > 30 ? p.orange : p.dim, p.bg);
+            spr.drawString(b, 10, 152, 2);
+        }
+        // buttons: manual start, cooling flush
+        button(R_START, "Start", p.button, p.fg);
+        button(R_COOL, "Cool", p.button, p.fg);
+        // warnings (one line)
+        spr.setTextDatum(TL_DATUM);
+        b[0] = 0;
+        if(Shot::driftWarning()) strcpy(b, "! Pump feels different: check sensor");
+        else for(int i = 0; i < Shot::NUM_SERVICE; i++) {
+            if(Shot::serviceDue(i)) { snprintf(b, sizeof(b), "! %s due", Shot::serviceName(i)); break; }
+        }
+        if(b[0]) {
+            spr.setTextColor(p.orange, p.bg);
+            spr.drawString(b, 10, 168, 2);
         }
         // status line
         spr.setTextDatum(BL_DATUM);
@@ -671,10 +1134,10 @@ namespace {
             spr.drawString(b, 10, CONTENT_H - 2, 2);
         } else if(Net::apMode()) {
             spr.setTextColor(p.accent, p.bg);
-            spr.drawString("Wi-Fi setup: " AP_SSID, 10, CONTENT_H - 2, 2);
+            spr.drawString("Wi-Fi setup: " + Store::apSsid(), 10, CONTENT_H - 2, 2);
         } else if(Net::connected()) {
             spr.setTextColor(p.dim, p.bg);
-            spr.drawString(Net::ip(), 10, CONTENT_H - 2, 2);
+            spr.drawString(String(Store::machineName()) + "   " + Net::ip(), 10, CONTENT_H - 2, 2);
         } else {
             spr.setTextColor(p.dim, p.bg);
             spr.drawString("Wi-Fi off", 10, CONTENT_H - 2, 2);
@@ -744,6 +1207,7 @@ namespace {
     const int LOG_Y = 36, LOG_ROW = 24, LOG_ROWS = 5;
     Rect R_LOG_UP = {268, 36, 48, 56};
     Rect R_LOG_DN = {268, 96, 48, 56};
+    Rect R_LOG_OPEN = {116, 164, 62, 36};
     Rect R_LOG_KIND = {184, 164, 62, 36};
     Rect R_LOG_DEL = {252, 164, 64, 36};
 
@@ -797,17 +1261,21 @@ namespace {
         spr.drawFastHLine(0, y - 2, W, p.track);
         spr.setTextDatum(TL_DATUM);
         spr.setTextColor(p.fg, p.bg);
-        snprintf(b, sizeof(b), "%.20s", rec.bean[0] ? rec.bean : "(no bean set)");
+        snprintf(b, sizeof(b), "%.13s", rec.bean[0] ? rec.bean : "(no bean)");
         spr.drawString(b, 8, y + 2, 2);
         spr.setTextColor(p.dim, p.bg);
-        snprintf(b, sizeof(b), "grind %s  steady %d%%", rec.grind[0] ? rec.grind : "-", rec.steadiness);
+        static const char* TS[] = {"", " sour", " good", " bitter"};
+        if(rec.yieldDg) snprintf(b, sizeof(b), "%.0fg%s", rec.yieldDg / 10.0f, TS[rec.taste & 3]);
+        else snprintf(b, sizeof(b), "steady %d%%%s", rec.steadiness, TS[rec.taste & 3]);
         spr.drawString(b, 8, y + 20, 2);
+        button(R_LOG_OPEN, "Open", p.button, p.fg);
         button(R_LOG_KIND, rec.flush ? "Shot" : "Flush", p.button, p.fg);
         bool sure = confirmDelete == histSel && (int32_t)(millis() - confirmUntil) < 0;
         button(R_LOG_DEL, sure ? "Sure?" : "Delete", sure ? p.red : p.button, sure ? p.ink : p.fg);
     }
 
     Rect serviceButton(int i) { return Rect{226, 38 + i * 52, 86, 42}; }
+    Rect R_BF_GUIDE = {150, 38, 70, 42};
 
     void drawService(const Palette& p) {
         drawHeader("Service", p);
@@ -823,6 +1291,7 @@ namespace {
             button(serviceButton(i), confirm ? "Sure?" : "Done", confirm ? p.red : p.button,
                    confirm ? p.ink : p.fg, 4);
         }
+        button(R_BF_GUIDE, "Guide", p.button, p.fg);
         spr.setTextDatum(BL_DATUM);
         spr.setTextColor(p.dim, p.bg);
         snprintf(b, sizeof(b), "Lifetime: %lu shots, %lu flushes", (unsigned long)Store::c.lifetimeShots,
@@ -843,15 +1312,15 @@ namespace {
         };
         if(Net::apMode()) {
             line("Setup hotspot is on", p.accent, 4);
-            line("On your phone, join Wi-Fi  " AP_SSID, p.fg, 2);
-            line("password  " AP_PASS, p.fg, 2);
+            line("On your phone, join Wi-Fi  " + Store::apSsid(), p.fg, 2);
+            line(String("password  ") + Store::s.apPass, p.fg, 2);
             line("then open  http://192.168.4.1", p.fg, 2);
             line("and pick your home Wi-Fi.", p.dim, 2);
         } else if(Net::connected()) {
             line("Connected", p.green, 4);
             line(Net::ssid(), p.fg, 2);
             line("Open in a browser:", p.dim, 2);
-            line("http://" + Net::ip() + "   or   http://" MDNS_NAME ".local", p.fg, 2);
+            line("http://" + Net::ip() + "   or   http://" + Store::hostName() + ".local", p.fg, 2);
             button(R_HOTSPOT, "Start setup hotspot", p.button, p.fg);
         } else {
             line(Store::wifiSsid().length() ? "Connecting..." : "Not set up", p.orange, 4);
@@ -869,8 +1338,8 @@ namespace {
 
     void drawSetup(const Palette& p) {
         drawHeader("Setup", p);
-        menuTop = constrain(menuTop, 0, NUM_ITEMS - SET_ROWS);
-        for(int r = 0; r < SET_ROWS && menuTop + r < NUM_ITEMS; r++) {
+        menuTop = constrain(menuTop, 0, max(0, nVisible() - SET_ROWS));
+        for(int r = 0; r < SET_ROWS && menuTop + r < nVisible(); r++) {
             int i = menuTop + r;
             const Item& it = items[i];
             int y = SET_Y + r * SET_ROW;
@@ -883,7 +1352,7 @@ namespace {
             spr.drawString(itemText(it), 256, y + SET_ROW / 2 - 1, 2);
         }
         arrowUp(R_SET_UP, p.button, menuTop > 0 ? p.fg : p.dim);
-        arrowDown(R_SET_DN, p.button, menuTop + SET_ROWS < NUM_ITEMS ? p.fg : p.dim);
+        arrowDown(R_SET_DN, p.button, menuTop + SET_ROWS < nVisible() ? p.fg : p.dim);
     }
 
     // edit overlay
@@ -892,7 +1361,7 @@ namespace {
     Rect R_EDIT_OK = {112, 120, 96, 48};
 
     void drawEdit(const Palette& p) {
-        const Item& it = items[menuIdx];
+        const Item& it = curItem();
         spr.setTextDatum(TL_DATUM);
         spr.setTextColor(p.accent, p.bg);
         spr.drawString(it.name, 8, 4, 4);
@@ -912,6 +1381,14 @@ namespace {
             snprintf(b, sizeof(b), "now %.2f   pump share %.0f%%", w.level, w.pumpRatio * 100);
         } else if(it.ptr == &Store::s.autoBright) {
             snprintf(b, sizeof(b), "light sensor %d", Extras::ldrRaw());
+        } else if(it.ptr == &yieldScratch) {
+            ShotRecord r;
+            if(yieldScratch && Shot::history(editRecord, r) && r.doseDg)
+                snprintf(b, sizeof(b), "ratio 1:%.2f  (dose %.1f g)", (float)yieldScratch / r.doseDg, r.doseDg / 10.0f);
+        } else if(it.ptr == &Store::s.stopPct) {
+            snprintf(b, sizeof(b), "stops below %.2f", Store::s.vibThresh * Store::s.stopPct / 100.0f);
+        } else if(it.ptr == &uiProfile) {
+            strcpy(b, "each machine keeps its own calibration");
         } else if(it.ptr == &Store::s.panel || it.ptr == &Store::s.invert) {
             strcpy(b, "pick what makes the colours look right");
         }
@@ -920,10 +1397,15 @@ namespace {
         spr.drawString(b, W / 2, CONTENT_H - 4, 2);
     }
 
+    Rect R_CAL_LEFT = {8, 192, 140, 42};
+    Rect R_CAL_RIGHT = {172, 192, 140, 42};
+
     void drawCalib(const Palette& p) {
         spr.setTextDatum(TL_DATUM);
         spr.setTextColor(p.accent, p.bg);
-        spr.drawString("Auto-calibrate", 8, 4, 4);
+        char b[56];
+        snprintf(b, sizeof(b), "Calibrate: %s", Store::machineName());
+        spr.drawString(b, 8, 4, 4);
         spr.drawFastHLine(0, 30, W, p.track);
         int y = 40;
         auto line = [&](const char* s, uint16_t c, int font) {
@@ -931,37 +1413,58 @@ namespace {
             spr.drawString(s, 8, y, font);
             y += font == 4 ? 28 : 18;
         };
-        char b[48];
+        uint32_t t = millis() - cal.phaseStart;
         switch(cal.phase) {
-            case 0:
+            case CP_QUIET:
                 line("1. Keep the machine quiet,", p.fg, 2);
-                line("   hands off.", p.fg, 2);
-                snprintf(b, sizeof(b), "   %lu s", (unsigned long)(6 - min(6UL, (unsigned long)((millis() - cal.phaseStart) / 1000))));
+                line("   hands off (pump off, grinder off).", p.fg, 2);
+                snprintf(b, sizeof(b), "   %lu s", (unsigned long)(6 - min(6UL, (unsigned long)(t / 1000))));
                 line(b, p.orange, 4);
                 break;
-            case 1:
-                line("2. Run the pump now", p.fg, 4);
-                line("   (flush the group, about 5 s)", p.fg, 2);
-                snprintf(b, sizeof(b), "quiet max %.2f", cal.noiseMax);
+            case CP_GRIND_WAIT:
+                line("2. Run the grinder now", p.fg, 4);
+                line("   if it sits near the machine.", p.fg, 2);
+                line("   No grinder close by? Tap Skip.", p.dim, 2);
+                break;
+            case CP_GRIND:
+                line("Measuring the grinder...", p.green, 4);
+                break;
+            case CP_PUMP_WAIT:
+                snprintf(b, sizeof(b), "%d. Pump run %d of 3", 3, cal.run + 1);
+                line(b, p.fg, 4);
+                line("   Flush the group for about 5 s.", p.fg, 2);
+                snprintf(b, sizeof(b), "   quiet max %.2f%s", cal.noiseMax, cal.grindN ? "" : "  (no grinder)");
+                if(cal.grindN) snprintf(b, sizeof(b), "   quiet %.2f  grinder %.2f", cal.noiseMax, cal.grindMax);
                 line(b, p.dim, 2);
                 break;
-            case 2:
-                line("Measuring the pump...", p.green, 4);
+            case CP_PUMP:
+                snprintf(b, sizeof(b), "Measuring run %d...", cal.run + 1);
+                line(b, p.green, 4);
                 line("keep it running", p.fg, 2);
                 break;
-            case 3:
-                line("Done. Stop the pump.", p.green, 4);
-                snprintf(b, sizeof(b), "quiet %.2f   pump %.2f", cal.noiseMax, cal.pumpN ? cal.pumpSum / cal.pumpN : 0);
-                line(b, p.dim, 2);
-                snprintf(b, sizeof(b), "pump 50 Hz share %.0f%%", cal.pumpN ? cal.ratioSum / cal.pumpN * 100 : 0);
-                line(b, p.dim, 2);
-                snprintf(b, sizeof(b), "New threshold %.2f", cal.newThresh);
-                line(b, p.fg, 4);
+            case CP_PUMP_STOP:
+                line(cal.run ? "Stop the pump." : "Stop.", p.fg, 4);
+                line("Wait for the next step.", p.dim, 2);
                 break;
-            case 4:
-                line("No pump seen.", p.red, 4);
+            case CP_DONE:
+                snprintf(b, sizeof(b), "New threshold %.2f", cal.newThresh);
+                line(b, p.green, 4);
+                snprintf(b, sizeof(b), "pump runs %.2f / %.2f / %.2f", cal.runLvl[0], cal.runLvl[1], cal.runLvl[2]);
+                line(b, p.dim, 2);
+                snprintf(b, sizeof(b), "runs agree within %.0f%%  %s", cal.spread * 100,
+                         cal.spread < 0.25f ? "(good)" : "(mount firmer)");
+                line(b, cal.spread < 0.25f ? p.dim : p.orange, 2);
+                if(cal.newFilter) {
+                    snprintf(b, sizeof(b), "pump filter on, min %.0f%%", cal.newRatio * 100);
+                    line(b, p.dim, 2);
+                }
+                if(cal.why) line(cal.why, p.orange, 2);
+                break;
+            case CP_FAIL:
+                line(cal.why ? cal.why : "No pump seen.", p.red, 2);
+                y += 4;
                 line("Check the sensor is firmly", p.fg, 2);
-                line("on the machine body.", p.fg, 2);
+                line("on the machine body, then Retry.", p.fg, 2);
                 break;
         }
         // live meter
@@ -974,9 +1477,10 @@ namespace {
         spr.setTextColor(p.dim, p.bg);
         spr.drawString(b, 8, 166, 2);
         // buttons
-        button(Rect{8, 192, 140, 42}, "Cancel", p.button, p.fg, 4);
-        if(cal.phase == 3) button(Rect{172, 192, 140, 42}, "Save", p.green, p.ink, 4);
-        if(cal.phase == 4) button(Rect{172, 192, 140, 42}, "Retry", p.accent, p.ink, 4);
+        button(R_CAL_LEFT, "Cancel", p.button, p.fg, 4);
+        if(cal.phase == CP_GRIND_WAIT) button(R_CAL_RIGHT, "Skip", p.accent, p.ink, 4);
+        if(cal.phase == CP_DONE) button(R_CAL_RIGHT, "Save", p.green, p.ink, 4);
+        if(cal.phase == CP_FAIL) button(R_CAL_RIGHT, "Retry", p.accent, p.ink, 4);
     }
 
     void drawTouchCal(const Palette& p) {
@@ -1027,6 +1531,15 @@ namespace {
         if(Net::updating()) drawUpdating(p);
         else if(mode == M_TOUCHCAL) drawTouchCal(p);
         else if(mode == M_CALIB) drawCalib(p);
+        else if(mode == M_METER) drawMeter(p);
+        else if(mode == M_COOL) drawCool(p);
+        else if(mode == M_BF) drawBf(p);
+        else if(mode == M_DETAIL) {
+            ShotRecord r;
+            if(Shot::history(detailIdx, r)) drawDetail(p, r, dLvl, dN, false);
+            else mode = M_PAGE;
+        }
+        else if(shotScreen() && Shot::state() == Shot::RESULT) drawResult(p);
         else if(shotScreen()) drawShot(p);
         else {
             if(mode == M_EDIT) drawEdit(p);
@@ -1098,10 +1611,13 @@ namespace {
         }
         if(it.ptr == &Store::s.preset) refreshPresetItems();
         if(it.ptr == &Store::s.pumpHz) Imu::setPumpHz(Store::s.pumpHz);
+        if(it.ptr == &uiProfile) { Store::switchProfile(uiProfile); refreshPresetItems(); }
+        if(it.ptr == &uiBag) Store::s.activeBag = uiBag ? uiBag - 1 : 255;
+        if(it.ptr == &Store::s.setupAdvanced) menuTop = 0;
     }
 
     void stepItem(int dir) {
-        const Item& it = items[menuIdx];
+        const Item& it = curItem();
         float v = itemGet(it);
         if(it.type == T_ENUM) {
             int n = (int)(it.maxV - it.minV) + 1;
@@ -1134,6 +1650,8 @@ namespace {
                 page = WIFI;
                 break;
             case A_BEEP: Extras::testBeep(); break;
+            case A_METER: meterN = 0; meterPeak = 0; meterQuiet = 1e9; mode = M_METER; break;
+            case A_CLEARDRIFT: Shot::clearDrift(); Store::save(); showToast("Drift reset"); break;
             case A_RESTART:
                 leaveSetup();
                 ESP.restart();
@@ -1185,21 +1703,62 @@ namespace {
 
     void handleCalibTouch(const Touch::Info& in) {
         if(in.ev != Touch::TAP) return;
-        if(Rect{8, 192, 140, 42}.hit(in.x, in.y)) {
+        if(R_CAL_LEFT.hit(in.x, in.y)) {
             mode = M_PAGE;
             showToast("Cancelled");
             return;
         }
-        if(Rect{172, 192, 140, 42}.hit(in.x, in.y)) {
-            if(cal.phase == 3) {
+        if(R_CAL_RIGHT.hit(in.x, in.y)) {
+            if(cal.phase == CP_GRIND_WAIT) calPhase(CP_PUMP_WAIT);
+            else if(cal.phase == CP_DONE) {
                 Store::s.vibThresh = cal.newThresh;
                 Store::s.pumpRatioMin = cal.newRatio;
+                Store::s.pumpFilter = cal.newFilter;
+                Store::s.grinderLvl = cal.grindN ? cal.grindMax : 0;
+                Shot::clearDrift();          // new mounting = new normal
                 Store::save();
-                showToast("Threshold saved");
+                showToast("Calibration saved");
                 mode = M_PAGE;
-            } else if(cal.phase == 4) {
+            } else if(cal.phase == CP_FAIL) {
                 calibStart();
             }
+        }
+    }
+
+    void finishExtraEdit() {
+        if(editExtra == &yieldItem && editRecord >= 0) {
+            Shot::setYield(editRecord, yieldScratch);
+            showToast("Weight saved", 1000);
+        }
+        bool fromLog = editRecord >= 0 && Shot::state() != Shot::RESULT;
+        editExtra = nullptr;
+        // back to where the weight was asked for
+        if(fromLog && editRecord == detailIdx && page == HISTORY) mode = M_DETAIL;
+        else mode = M_PAGE;
+        editRecord = -1;
+    }
+
+    void handleDetailTouch(const Touch::Info& in, bool live);
+
+    void handleOtherModes(const Touch::Info& in) {
+        if(in.ev != Touch::TAP) return;
+        switch(mode) {
+            case M_DETAIL: handleDetailTouch(in, false); break;
+            case M_METER:
+                if(R_METER_BACK.hit(in.x, in.y)) mode = M_PAGE;
+                else if(R_METER_RESET.hit(in.x, in.y)) { meterPeak = 0; meterQuiet = 1e9; }
+                break;
+            case M_COOL:
+                if(R_COOL_BACK.hit(in.x, in.y)) mode = M_PAGE;
+                break;
+            case M_BF:
+                if(R_BF_LEFT.hit(in.x, in.y)) mode = M_PAGE;
+                else if(R_BF_RIGHT.hit(in.x, in.y) && (bfPhase == 0 || bfPhase == 2)) {
+                    bfPhase++; bfCycle = 0; bfOn = true; bfStepAt = millis();
+                    Extras::beep(Extras::B_START);
+                }
+                break;
+            default: break;
         }
     }
 
@@ -1212,6 +1771,10 @@ namespace {
         }
         if(in.ev == Touch::TAP) {
             repeatDir = 0;
+            if(editExtra) {
+                if(R_EDIT_OK.hit(in.x, in.y) || in.y >= TAB_Y) finishExtraEdit();
+                return;
+            }
             if(R_EDIT_OK.hit(in.x, in.y)) mode = M_PAGE;
             else if(in.y >= TAB_Y) { mode = M_PAGE; gotoPage((Page)min(NUM_PAGES - 1, in.x / (W / NUM_PAGES))); }
         }
@@ -1228,27 +1791,60 @@ namespace {
         }
     }
 
-    void handlePageTouch(const Touch::Info& in) {
-        Shot::State s = Shot::state();
-        if(s == Shot::RESULT && in.ev == Touch::TAP) {
-            if(R_RES_KIND.hit(in.x, in.y)) {
-                Shot::setFlush(0, !Shot::lastWasFlush());
-                showToast(Shot::lastWasFlush() ? "Saved as flush" : "Saved as shot", 1200);
-            } else if(R_RES_DEL.hit(in.x, in.y)) {
-                if(confirmDelete == 0 && (int32_t)(millis() - confirmUntil) < 0) {
-                    Shot::remove(0);
-                    confirmDelete = -1;
-                    showToast("Deleted", 1200);
-                } else {
-                    confirmDelete = 0;
-                    confirmUntil = millis() + 3000;
-                }
+    // taps on a shot's details (result screen: idx 0 live; log: detailIdx)
+    void handleDetailTouch(const Touch::Info& in, bool live) {
+        if(in.ev != Touch::TAP) return;
+        int idx = live ? 0 : detailIdx;
+        ShotRecord r;
+        if(!Shot::history(idx, r)) { mode = M_PAGE; return; }
+        if(R_D_CLOSE.hit(in.x, in.y)) {
+            if(live) Shot::dismissResult();
+            else mode = M_PAGE;
+            return;
+        }
+        if(R_D_KIND.hit(in.x, in.y)) {
+            Shot::setFlush(idx, !r.flush);
+            showToast(r.flush ? "Saved as shot" : "Saved as flush", 1200);
+            return;
+        }
+        if(R_D_DEL.hit(in.x, in.y)) {
+            if(confirmDelete == idx && (int32_t)(millis() - confirmUntil) < 0) {
+                Shot::remove(idx);
+                confirmDelete = -1;
+                showToast("Deleted", 1200);
+                if(!live) mode = M_PAGE;
             } else {
-                Shot::dismissResult();
+                confirmDelete = idx;
+                confirmUntil = millis() + 3000;
             }
             return;
         }
-        if(s == Shot::RUNNING || s == Shot::ARMING || s == Shot::RESULT) return;   // timer has the screen
+        if(r.flush) return;
+        if(R_D_WEIGHT.hit(in.x, in.y)) { openWeight(idx); return; }
+        for(int i = 0; i < 3; i++) {
+            if(R_D_TASTE[i].hit(in.x, in.y)) {
+                Shot::setTaste(idx, r.taste == i + 1 ? 0 : i + 1);
+                Extras::beep(Extras::B_CLICK);
+                return;
+            }
+        }
+    }
+
+    void handlePageTouch(const Touch::Info& in) {
+        Shot::State s = Shot::state();
+        if(s == Shot::RESULT) { handleDetailTouch(in, true); return; }
+        if(s == Shot::RUNNING || s == Shot::ARMING) {
+            if(in.ev != Touch::TAP) return;
+            const Rect& stop = Store::s.digitSize ? R_STOP_BIG : R_STOP;
+            if(stop.hit(in.x, in.y)) {
+                Shot::manualStop();
+                Extras::beep(Extras::B_CLICK);
+            } else if(Shot::dripS() == 0) {
+                Shot::markDrip();                   // anywhere else: first drip
+                Extras::beep(Extras::B_CLICK);
+            }
+            return;
+        }
 
         if(in.ev == Touch::TAP && in.y >= TAB_Y) {
             gotoPage((Page)min(NUM_PAGES - 1, in.x / (W / NUM_PAGES)));
@@ -1259,7 +1855,13 @@ namespace {
         switch(page) {
             case HOME:
                 if(in.ev != Touch::TAP) break;
-                if(R_RECIPE.hit(in.x, in.y)) {
+                if(R_START.hit(in.x, in.y)) {
+                    Shot::manualStart();
+                    Extras::beep(Extras::B_START);
+                } else if(R_COOL.hit(in.x, in.y)) {
+                    coolStart = coolDone = 0;
+                    mode = M_COOL;
+                } else if(R_RECIPE.hit(in.x, in.y)) {
                     int dir = in.x < R_RECIPE.x + R_RECIPE.w / 2 ? -1 : 1;
                     Store::s.preset = (Store::s.preset + NUM_PRESETS + dir) % NUM_PRESETS;
                     Store::save();
@@ -1280,6 +1882,7 @@ namespace {
                 } else if(in.ev == Touch::TAP) {
                     if(R_LOG_UP.hit(in.x, in.y)) histTop = max(0, histTop - LOG_ROWS + 1);
                     else if(R_LOG_DN.hit(in.x, in.y)) histTop = constrain(histTop + LOG_ROWS - 1, 0, max(0, n - LOG_ROWS));
+                    else if(n && R_LOG_OPEN.hit(in.x, in.y)) openDetail(histSel);
                     else if(n && R_LOG_KIND.hit(in.x, in.y)) {
                         ShotRecord r;
                         if(Shot::history(histSel, r)) {
@@ -1305,6 +1908,7 @@ namespace {
             }
             case SERVICE:
                 if(in.ev != Touch::TAP) break;
+                if(R_BF_GUIDE.hit(in.x, in.y)) { bfPhase = 0; bfCycle = 0; bfOn = false; mode = M_BF; break; }
                 for(int i = 0; i < Shot::NUM_SERVICE; i++) {
                     if(!serviceButton(i).hit(in.x, in.y)) continue;
                     if(confirmService == i && (int32_t)(millis() - confirmUntil) < 0) {
@@ -1327,13 +1931,13 @@ namespace {
                 if(in.ev == Touch::DRAG) {
                     menuScroll -= in.dy / (float)SET_ROW;
                     int whole = (int)menuScroll;
-                    if(whole) { menuTop = constrain(menuTop + whole, 0, NUM_ITEMS - SET_ROWS); menuScroll -= whole; }
+                    if(whole) { menuTop = constrain(menuTop + whole, 0, nVisible() - SET_ROWS); menuScroll -= whole; }
                 } else if(in.ev == Touch::TAP) {
                     if(R_SET_UP.hit(in.x, in.y)) menuTop = max(0, menuTop - SET_ROWS + 1);
-                    else if(R_SET_DN.hit(in.x, in.y)) menuTop = min(NUM_ITEMS - SET_ROWS, menuTop + SET_ROWS - 1);
+                    else if(R_SET_DN.hit(in.x, in.y)) menuTop = min(nVisible() - SET_ROWS, menuTop + SET_ROWS - 1);
                     else if(in.x < 264 && in.y >= SET_Y && in.y < SET_Y + SET_ROWS * SET_ROW) {
                         int i = menuTop + (in.y - SET_Y) / SET_ROW;
-                        if(i >= NUM_ITEMS) break;
+                        if(i >= nVisible()) break;
                         menuIdx = i;
                         if(items[i].type == T_ACTION) runAction(items[i].action);
                         else mode = M_EDIT;
@@ -1402,6 +2006,10 @@ void loop() {
         case M_TOUCHCAL: touchCalStep(); break;
         case M_CALIB: handleCalibTouch(in); calibStep(); break;
         case M_EDIT: handleEditTouch(in); editRepeat(); break;
+        case M_METER: handleOtherModes(in); meterStep(); break;
+        case M_COOL: handleOtherModes(in); coolStep(); break;
+        case M_BF: handleOtherModes(in); bfStep(); break;
+        case M_DETAIL: handleOtherModes(in); break;
         default: handlePageTouch(in); break;
     }
 
@@ -1424,7 +2032,14 @@ void loop() {
     if(s == Shot::RUNNING && prevState != Shot::RUNNING) {
         Extras::beep(Extras::B_START);
         targetBeeped = false;
-        if(mode == M_EDIT) mode = M_PAGE;      // the timer takes over the screen
+        preBeeped = false;
+        // the timer takes over the screen (not during the guides)
+        if(mode == M_EDIT || mode == M_DETAIL || mode == M_METER) { mode = M_PAGE; editExtra = nullptr; editRecord = -1; }
+    }
+    if(s == Shot::RUNNING && !preBeeped && Store::s.preBeepS && Store::preset().targetS > Store::s.preBeepS &&
+       Shot::elapsedS() >= Store::preset().targetS - Store::s.preBeepS) {
+        preBeeped = true;
+        Extras::beep(Extras::B_PRE);
     }
     if(s == Shot::RUNNING && !targetBeeped && Store::preset().targetS &&
        Shot::elapsedS() >= Store::preset().targetS) {
@@ -1450,7 +2065,7 @@ void loop() {
     updateBacklight();
 
     static uint32_t lastFrame = 0;
-    uint32_t frameMs = (s == Shot::RUNNING || s == Shot::ARMING || mode == M_EDIT) ? 60 : 120;
+    uint32_t frameMs = (s == Shot::RUNNING || s == Shot::ARMING || mode == M_EDIT || mode == M_METER) ? 60 : 120;
     if(Shot::takeSensorLost()) {
         showToast("Sensor lost - check CN1", 4000);
         Extras::beep(Extras::B_ERROR);
@@ -1461,7 +2076,7 @@ void loop() {
     }
 }
 
-bool calibrating() { return mode == M_CALIB; }
+bool calibrating() { return mode == M_CALIB || mode == M_BF; }
 bool asleep() { return isAsleep; }
 bool nightTime() { return isNight(); }
 

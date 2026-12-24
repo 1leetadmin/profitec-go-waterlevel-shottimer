@@ -29,6 +29,11 @@
 // CN1 (4-pin JST 1.25 mm): GND, IO22, IO27, 3V3
 #define PIN_CN1_IO27 27          // GY-521 SDA
 #define PIN_CN1_IO22 22          // GY-521 SCL
+// microSD slot (VSPI)
+#define PIN_SD_SCK 18
+#define PIN_SD_MISO 19
+#define PIN_SD_MOSI 23
+#define PIN_SD_CS 5
 
 // PWM channels (fixed so the speaker never shares a timer with the LEDs)
 #define CH_BL 0

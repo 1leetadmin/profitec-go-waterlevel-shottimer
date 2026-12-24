@@ -1,6 +1,7 @@
 #include "shot.h"
 #include "settings.h"
 #include <Preferences.h>
+#include "storage.h"
 #include <time.h>
 
 namespace {
@@ -21,6 +22,17 @@ namespace {
 
     uint8_t traceBuf[TRACE_LEN];
     int traceN = 0;
+    // full recording of the run: 10 windows per second, up to SHOT_MAX_S
+    const int REC_MAX = SHOT_MAX_S * 10;
+    uint16_t recLvl[REC_MAX];
+    uint8_t recRat[REC_MAX];
+    int recN = 0;
+    bool manualRun = false;
+    uint32_t dripMs = 0;
+    bool lostThisRun = false;
+    uint8_t driftCount = 0;
+    bool drift = false;
+    bool endedFlag = false;
 
     // steadiness stats over the running part of the shot
     double sumL = 0, sumL2 = 0, sumAll = 0;
@@ -37,29 +49,71 @@ namespace {
     }
 
     void saveHistory() {
-        hp.putBytes("h", hist, sizeof(hist));
+        hp.putBytes("h2", hist, sizeof(hist));
         hp.putInt("head", histHead);
         hp.putInt("count", histCount);
     }
 
+    // cyd-r3/r4 history records (version 1), converted on first start
+    struct ShotRecordV1 {
+        uint32_t epoch, uptimeS;
+        uint16_t durationDs;
+        uint8_t flush, score, preset, steadiness;
+        uint16_t avgVibCenti;
+        char bean[24];
+        char grind[8];
+    };
+
     void loadHistory() {
         hp.begin("e61h", false);
-        if(hp.getBytesLength("h") == sizeof(hist)) {
-            hp.getBytes("h", hist, sizeof(hist));
-            histHead = hp.getInt("head", 0) % HISTORY_LEN;
-            histCount = constrain(hp.getInt("count", 0), 0, HISTORY_LEN);
+        memset(hist, 0, sizeof(hist));
+        if(hp.getBytesLength("h2") == sizeof(hist)) {
+            hp.getBytes("h2", hist, sizeof(hist));
+        } else if(hp.getBytesLength("h") == sizeof(ShotRecordV1) * HISTORY_LEN) {
+            ShotRecordV1* old = (ShotRecordV1*)malloc(sizeof(ShotRecordV1) * HISTORY_LEN);
+            if(old) {
+                hp.getBytes("h", old, sizeof(ShotRecordV1) * HISTORY_LEN);
+                for(int i = 0; i < HISTORY_LEN; i++) {
+                    ShotRecord& r = hist[i];
+                    const ShotRecordV1& o = old[i];
+                    r.epoch = o.epoch; r.uptimeS = o.uptimeS; r.durationDs = o.durationDs;
+                    r.flush = o.flush; r.score = o.score; r.preset = o.preset;
+                    r.steadiness = o.steadiness; r.avgVibCenti = o.avgVibCenti;
+                    memcpy(r.bean, o.bean, sizeof(r.bean));
+                    memcpy(r.grind, o.grind, sizeof(r.grind));
+                    r.roastDays = -1;
+                    r.targetS = r.preset < NUM_PRESETS ? Store::s.presets[r.preset].targetS : 0;
+                }
+                free(old);
+                histHead = hp.getInt("head", 0) % HISTORY_LEN;
+                histCount = constrain(hp.getInt("count", 0), 0, HISTORY_LEN);
+                saveHistory();
+                hp.remove("h");
+                return;
+            }
         } else {
-            memset(hist, 0, sizeof(hist));
+            return;
         }
+        histHead = hp.getInt("head", 0) % HISTORY_LEN;
+        histCount = constrain(hp.getInt("count", 0), 0, HISTORY_LEN);
     }
 
+    // Start threshold while waiting, a lower stop threshold once a run has
+    // begun (hysteresis), so the timer doesn't flicker at the edge.
     bool isPump(const VibWindow& w) {
-        if(w.level <= Store::s.vibThresh) return false;
+        float th = Store::s.vibThresh;
+        if(st == RUNNING || st == ARMING) th *= Store::s.stopPct / 100.0f;
+        if(w.level <= th) return false;
         if(Store::s.pumpFilter && w.pumpRatio < Store::s.pumpRatioMin) return false;
         return true;
     }
 
-    void traceAdd(float level) {
+    void traceAdd(float level, float ratio = 0) {
+        if(recN < REC_MAX) {
+            recLvl[recN] = (uint16_t)constrain(level * 100.0f, 0.0f, 65535.0f);
+            recRat[recN] = (uint8_t)constrain(ratio * 255.0f, 0.0f, 255.0f);
+            recN++;
+        }
         if(traceN >= TRACE_LEN) return;
         float v = level / (Store::s.vibThresh * 4.0f) * 255.0f;
         traceBuf[traceN++] = (uint8_t)constrain(v, 0.0f, 255.0f);
@@ -111,8 +165,19 @@ namespace {
         if(t > SHOT_MAX_S) t = SHOT_MAX_S;
         finalS = t;
         float avgLvl = nAll ? sumAll / nAll : 0;
-        finalFlush = classifyFlush(t, avgLvl);
-        if(!finalFlush && Store::s.learnRefill) learn(false, avgLvl);
+        if(manualRun) { kind = "Shot"; finalFlush = false; }   // you started it: it's a shot
+        else finalFlush = classifyFlush(t, avgLvl);
+        if(!finalFlush && !manualRun && Store::s.learnRefill) learn(false, avgLvl);
+        // drift: compare with the usual vibration of your shots
+        if(!finalFlush && !manualRun && avgLvl > 0) {
+            float& b = Store::s.baseline;
+            uint16_t& bn = Store::s.baselineN;
+            if(bn >= 5 && fabsf(avgLvl - b) / b > 0.35f) { if(driftCount < 255) driftCount++; }
+            else driftCount = 0;
+            drift = Store::s.driftWarn && driftCount >= 3;
+            b = bn == 0 ? avgLvl : b + (avgLvl - b) * (bn < 10 ? 1.0f / (bn + 1) : 0.1f);
+            if(bn < 60000) bn++;
+        }
 
         ShotRecord r;
         memset(&r, 0, sizeof(r));
@@ -122,12 +187,22 @@ namespace {
         r.flush = finalFlush;
         r.preset = Store::s.preset;
         r.avgVibCenti = nAll ? (uint16_t)constrain(sumAll / nAll * 100.0, 0.0, 65535.0) : 0;
+        r.dripDs = dripMs > firstVibMs ? (uint16_t)((dripMs - firstVibMs) / 100) : 0;
+        r.doseDg = Store::preset().doseDg;
+        r.targetS = Store::preset().targetS;
+        r.roastDays = (int16_t)Store::daysOffRoast();
+        r.profile = Store::s.profile;
+        r.flags = (manualRun ? REC_MANUAL : 0) | (lostThisRun ? REC_SENSOR_LOST : 0) |
+                  (finalFlush && strncmp(kind, "Refill", 6) == 0 ? REC_REFILL : 0);
+        r.traceId = Storage::saveRun(r, recLvl, recRat, recN);
         if(finalFlush) {
             r.score = 255;
             Store::c.lifetimeFlushes++;
         } else {
             r.score = computeScore(t, r.steadiness);
-            strlcpy(r.bean, Store::s.bean, sizeof(r.bean));
+            const Bag* bg = Store::bag();
+            strlcpy(r.bean, bg ? bg->name : Store::s.bean, sizeof(r.bean));
+            if(bg) { Store::s.bags[Store::s.activeBag].usedDg += r.doseDg; Store::save(); }
             strlcpy(r.grind, Store::s.grind, sizeof(r.grind));
             Store::c.lifetimeShots++;
             Store::c.shotsSinceBackflush++;
@@ -143,13 +218,25 @@ namespace {
         saveHistory();
 
         st = RESULT;
-        resultUntil = millis() + SHOT_RESULT_HOLD_MS;
+        // shots stay until the next shot or a tap (or the set time);
+        // flushes and refills only briefly
+        if(finalFlush) resultUntil = millis() + 5000;
+        else resultUntil = Store::s.resultHoldS ? millis() + Store::s.resultHoldS * 1000UL : 0;
+        manualRun = false;
+        endedFlag = true;
+        Storage::logShot(r);
     }
 
+    bool wasResult = false;
+
     void startArming(const VibWindow& w) {
+        wasResult = st == RESULT;
         firstVibMs = w.ms - 1000 / (IMU_SAMPLE_HZ / IMU_WINDOW);  // window start
         lastVibMs = w.ms;
         traceN = 0;
+        recN = 0;
+        dripMs = 0;
+        lostThisRun = false;
         sumL = sumL2 = sumAll = 0;
         nL = nAll = 0;
         st = ARMING;
@@ -195,23 +282,31 @@ bool update(const VibWindow& w) {
             if(pump) startArming(w);
             break;
         case ARMING:
-            traceAdd(w.level);
+            traceAdd(w.level, w.pumpRatio);
             sumAll += w.level; nAll++;
             if(pump) {
                 lastVibMs = w.ms;
                 if(w.ms - firstVibMs >= Store::s.startDebounceMs) st = RUNNING;
             } else if(w.ms - lastVibMs > Store::s.stopDelayMs) {
                 // just a bump: forget it, keep showing the last result
-                st = (int32_t)(millis() - resultUntil) < 0 ? RESULT : IDLE;
+                bool hold = wasResult && (resultUntil == 0 || (int32_t)(millis() - resultUntil) < 0);
+                st = hold ? RESULT : IDLE;
             }
             break;
         case RUNNING:
-            traceAdd(w.level);
+            traceAdd(w.level, w.pumpRatio);
             sumAll += w.level; nAll++;
             if(w.ms - firstVibMs > 3000) {   // skip the ramp-up for steadiness
                 sumL += w.level; sumL2 += (double)w.level * w.level; nL++;
             }
-            if(pump) {
+            if(manualRun) {
+                // you started it: it runs until you tap Stop (or the limit)
+                if(millis() - firstVibMs > (uint32_t)SHOT_MAX_S * 1000) {
+                    lastVibMs = millis();
+                    finish();
+                    ended = true;
+                }
+            } else if(pump) {
                 lastVibMs = w.ms;
                 if(w.ms - firstVibMs > (uint32_t)SHOT_MAX_S * 1000) {
                     finish();   // stuck on (sensor problem?): close it
@@ -223,17 +318,22 @@ bool update(const VibWindow& w) {
             }
             break;
     }
-    if(pump) lastVibMs = max(lastVibMs, w.ms);
+    if(pump && !manualRun) lastVibMs = max(lastVibMs, w.ms);
     return ended;
 }
 
 void tick() {
-    if(st == RESULT && (int32_t)(millis() - resultUntil) > 0) st = IDLE;
+    if(st == RESULT && resultUntil && (int32_t)(millis() - resultUntil) > 0) st = IDLE;
     // Sensor stopped sending in the middle of a run: close it (a shot) or
-    // forget it (still arming), instead of counting forever.
-    if((st == RUNNING || st == ARMING) && millis() - lastWindowMs > 1500) {
-        if(st == RUNNING) { finish(); sensorLost = true; }
+    // forget it (still arming), instead of counting forever. A run you
+    // started by hand keeps going.
+    if((st == RUNNING || st == ARMING) && !manualRun && millis() - lastWindowMs > 1500) {
+        if(st == RUNNING) { lostThisRun = true; finish(); sensorLost = true; }
         else st = IDLE;
+    }
+    if(manualRun && st == RUNNING && millis() - firstVibMs > (uint32_t)SHOT_MAX_S * 1000) {
+        lastVibMs = millis();
+        finish();
     }
     // Start the day-based reminders once the clock is known
     static uint32_t lastCheck = 0;
@@ -258,6 +358,74 @@ float elapsedS() {
 
 bool lastWasFlush() { return finalFlush; }
 const char* lastKind() { return kind; }
+bool takeEnded() { bool b = endedFlag; endedFlag = false; return b; }
+
+void manualStart() {
+    if(st == RUNNING || st == ARMING) return;
+    uint32_t now = millis();
+    VibWindow w = {};
+    w.ms = now;
+    startArming(w);
+    firstVibMs = now;
+    lastVibMs = now;
+    manualRun = true;
+    st = RUNNING;
+}
+
+void manualStop() {
+    if(st != RUNNING && st != ARMING) return;
+    if(st == ARMING && !manualRun) { st = IDLE; return; }   // not a shot yet
+    lastVibMs = millis();
+    finish();
+}
+
+bool manual() { return manualRun; }
+
+void markDrip() {
+    if((st == RUNNING || st == ARMING) && !dripMs) dripMs = millis();
+}
+
+float dripS() { return dripMs > firstVibMs ? (dripMs - firstVibMs) / 1000.0f : 0; }
+bool driftWarning() { return drift; }
+void clearDrift() { drift = false; driftCount = 0; Store::s.baseline = 0; Store::s.baselineN = 0; }
+
+const char* grindHint(const ShotRecord& r) {
+    if(r.flush) return "";
+    float t = r.durationDs / 10.0f;
+    float target = r.targetS ? r.targetS : Store::preset().targetS;
+    float w = max(1, (int)Store::s.zoneWindowS);
+    bool fast = t < target - w, slow = t > target + w;
+    if(r.taste == 1 && slow) return "Sour but slow: check dose / puck prep";
+    if(r.taste == 3 && fast) return "Bitter but fast: check for channeling";
+    if(r.taste == 1 || fast) return "Grind finer";
+    if(r.taste == 3 || slow) return "Grind coarser";
+    if(r.taste == 2) return "Keep this grind";
+    return "On time: keep this grind";
+}
+
+int recLen() { return recN; }
+const uint16_t* recLevel() { return recLvl; }
+const uint8_t* recRatio() { return recRat; }
+
+bool record(int i, ShotRecord*& out) {
+    if(i < 0 || i >= histCount) return false;
+    out = &hist[(histHead + HISTORY_LEN - 1 - i) % HISTORY_LEN];
+    return true;
+}
+
+void setTaste(int i, uint8_t taste) {
+    ShotRecord* r;
+    if(!record(i, r)) return;
+    r->taste = taste > 3 ? 0 : taste;
+    saveHistory();
+}
+
+void setYield(int i, uint16_t yieldDg) {
+    ShotRecord* r;
+    if(!record(i, r)) return;
+    r->yieldDg = yieldDg;
+    saveHistory();
+}
 bool takeSensorLost() { bool b = sensorLost; sensorLost = false; return b; }
 
 void setFlush(int i, bool flush) {
@@ -350,6 +518,22 @@ void clearHistory() {
     histCount = 0;
     memset(hist, 0, sizeof(hist));
     saveHistory();
+}
+
+void historyRaw(const uint8_t*& data, size_t& len, int& head, int& count) {
+    data = (const uint8_t*)hist;
+    len = sizeof(hist);
+    head = histHead;
+    count = histCount;
+}
+
+bool restoreHistory(const uint8_t* data, size_t len, int head, int count) {
+    if(len != sizeof(hist)) return false;      // other record layout: skip
+    memcpy(hist, data, len);
+    histHead = constrain(head, 0, HISTORY_LEN - 1);
+    histCount = constrain(count, 0, HISTORY_LEN);
+    saveHistory();
+    return true;
 }
 
 ShotStats stats() {

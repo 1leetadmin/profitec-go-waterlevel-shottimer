@@ -11,9 +11,17 @@
 #include "shot.h"
 #include "ui.h"
 #include "net.h"
+#include "storage.h"
+#include "mqtt.h"
+#include <esp_ota_ops.h>
+
+// New firmware must prove itself: if it crashes or hangs before running
+// for a minute, the next restart goes back to the previous version.
+extern "C" bool verifyRollbackLater() { return true; }
 
 namespace {
     uint32_t vibSeq = 0;
+    bool markedValid = false;
     bool monitor = false;
     bool backflushWarned = false;
     String line;
@@ -48,6 +56,10 @@ namespace {
             Net::connected() ? Net::ip().c_str() : "", Net::apMode() ? "on" : "off");
         Serial.printf("shots: lifetime %lu, in history %d\r\n",
             (unsigned long)Store::c.lifetimeShots, Shot::historyCount());
+        Serial.printf("machine %s, host %s.local, hotspot %s / %s\r\n", Store::machineName(),
+            Store::hostName().c_str(), Store::apSsid().c_str(), Store::s.apPass);
+        Serial.printf("storage: %s; microSD %s; MQTT %s\r\n", Storage::flashInfo().c_str(),
+            Storage::sdInfo().c_str(), Mqtt::status().c_str());
     }
 
     void command(String cmd) {
@@ -123,9 +135,16 @@ void setup() {
     Imu::setPumpHz(Store::s.pumpHz);
     if(imuOk) Serial.println("Vibration: GY-521 found on CN1");
     else Serial.println("Vibration: GY-521 NOT FOUND - check CN1: SDA IO27, SCL IO22, 3V3, GND");
+    Storage::begin();
     Shot::begin();
     Ui::begin();
     Net::begin();
+    Mqtt::begin();
+    const esp_partition_t* run = esp_ota_get_running_partition();
+    esp_ota_img_states_t st;
+    if(run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY)
+        Serial.println("New firmware on trial: it is kept after 60 s without problems");
+    else markedValid = true;
     Serial.println("Type help for commands");
 }
 
@@ -137,7 +156,8 @@ void loop() {
                 w.level > Store::s.vibThresh ? "ON" : "-");
         }
         if(Ui::calibrating() || Net::updating()) continue;
-        if(Shot::update(w)) {
+        Shot::update(w);
+        if(Shot::takeEnded()) {
             const ShotRecord* r = Shot::last();
             if(r && !r->flush) {
                 Serial.printf("Shot %.1f s, score %d\r\n", r->durationDs / 10.0f, r->score);
@@ -159,6 +179,17 @@ void loop() {
         if(Shot::pumpActive()) Ui::wake();
     }
     Shot::tick();
+    if(Shot::takeEnded()) {
+        // closed by tick() (sensor lost / time limit)
+        const ShotRecord* r = Shot::last();
+        if(r && !r->flush) Serial.printf("Shot %.1f s (closed early)\r\n", r->durationDs / 10.0f);
+    }
+    if(!markedValid && millis() > 60000) {
+        esp_ota_mark_app_valid_cancel_rollback();
+        markedValid = true;
+        Serial.println("New firmware kept");
+    }
+    Mqtt::loop();
     Ui::loop();
     Extras::loop();
     Net::loop();
