@@ -26,6 +26,7 @@ namespace Store {
 Settings s;
 Counters c;
 void newFieldsR5();
+void newFieldsR7();
 
 void newFieldsR5() {
     s.profile = 0;
@@ -62,6 +63,20 @@ void newFieldsR5() {
     s.mqttUser[0] = 0;
     s.mqttPass[0] = 0;
     s.sdLog = 1;
+    newFieldsR7();
+}
+
+void newFieldsR7() {
+    s.shotFace = 0;
+    s.targetFlash = 0;
+    s.showLast = 1;
+    s.showBest = 1;
+    s.firstRunDone = 0;
+    s.homeClock = s.homeLast = s.homeBeans = s.homeButtons = s.homeStatus = 1;
+    s.bigText = 0;
+    s.idleMode = 1;
+    s.idleMin = 5;
+    s.wipeLockS = 30;
 }
 
 void defaults() {
@@ -138,6 +153,7 @@ void begin() {
         s.prof[0].shotLvl = s.shotLvl; s.prof[0].shotLvlN = s.shotLvlN;
         s.prof[0].refillLvl = s.refillLvl; s.prof[0].refillLvlN = s.refillLvlN;
     }
+    if(savedLen && savedLen > offsetof(Settings, profile) && savedLen <= offsetof(Settings, shotFace)) newFieldsR7();
     memset(&c, 0, sizeof(c));
     loadPrefix("cnt", &c, sizeof(Counters));
     if(savedLen && savedLen != sizeof(Settings)) {
@@ -167,6 +183,10 @@ void begin() {
     s.mqttPass[sizeof(s.mqttPass) - 1] = 0;
     if(!s.mqttPort) s.mqttPort = 1883;
     if(s.coolFlushS == 0) s.coolFlushS = 5;
+    if(s.shotFace > 2) s.shotFace = 0;
+    if(s.idleMode > 2) s.idleMode = 0;
+    if(s.idleMin == 0) s.idleMin = 5;
+    if(s.wipeLockS < 10) s.wipeLockS = 30;
     if(s.bfCycles == 0) s.bfCycles = 5;
     if(s.zoneWindowS > 15) s.zoneWindowS = 3;
     if(!(s.shotLvl >= 0 && s.shotLvl < 100)) { s.shotLvl = 0; s.shotLvlN = 0; }

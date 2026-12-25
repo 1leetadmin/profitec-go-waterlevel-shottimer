@@ -299,6 +299,24 @@ namespace {
         num("bfOffS", s.bfOffS, 0);
         num("setupAdvanced", s.setupAdvanced, 0);
         num("sdLog", s.sdLog, 0);
+        num("shotFace", s.shotFace, 0);
+        num("targetFlash", s.targetFlash, 0);
+        num("showLast", s.showLast, 0);
+        num("showBest", s.showBest, 0);
+        num("homeClock", s.homeClock, 0);
+        num("homeLast", s.homeLast, 0);
+        num("homeBeans", s.homeBeans, 0);
+        num("homeButtons", s.homeButtons, 0);
+        num("homeStatus", s.homeStatus, 0);
+        num("bigText", s.bigText, 0);
+        num("idleMode", s.idleMode, 0);
+        num("idleMin", s.idleMin, 0);
+        num("wipeLockS", s.wipeLockS, 0);
+        {
+            String t = ",\"themes\":[";
+            for(int i = 0; i < Ui::themeCount(); i++) { if(i) t += ","; t += "\"" + String(Ui::themeName(i)) + "\""; }
+            j += t + "]";
+        }
         num("mqttOn", s.mqttOn, 0);
         str("mqttHost", s.mqttHost);
         num("mqttPort", s.mqttPort, 0);
@@ -360,7 +378,7 @@ namespace {
         argNum("pumpFilter", s.pumpFilter, 0, 1);
         argNum("pumpRatioMin", s.pumpRatioMin, 0.05f, 0.9f);
         argNum("pumpHz", s.pumpHz, 50, 60);
-        argNum("theme", s.theme, 0, 4);
+        argNum("theme", s.theme, 0, Ui::themeCount() - 1);
         argNum("rotation", s.rotation, 0, 1);
         argNum("panel", s.panel, 0, 2);
         argNum("swapRB", s.swapRB, 0, 1);
@@ -417,6 +435,19 @@ namespace {
         argNum("bfOffS", s.bfOffS, 3, 30);
         argNum("setupAdvanced", s.setupAdvanced, 0, 1);
         argNum("sdLog", s.sdLog, 0, 1);
+        argNum("shotFace", s.shotFace, 0, 2);
+        argNum("targetFlash", s.targetFlash, 0, 1);
+        argNum("showLast", s.showLast, 0, 1);
+        argNum("showBest", s.showBest, 0, 1);
+        argNum("homeClock", s.homeClock, 0, 1);
+        argNum("homeLast", s.homeLast, 0, 1);
+        argNum("homeBeans", s.homeBeans, 0, 1);
+        argNum("homeButtons", s.homeButtons, 0, 1);
+        argNum("homeStatus", s.homeStatus, 0, 1);
+        argNum("bigText", s.bigText, 0, 1);
+        argNum("idleMode", s.idleMode, 0, 2);
+        argNum("idleMin", s.idleMin, 1, 60);
+        argNum("wipeLockS", s.wipeLockS, 10, 120);
         bool mq = server.hasArg("mqttHost") || server.hasArg("mqttOn");
         argNum("mqttOn", s.mqttOn, 0, 1);
         argStr("mqttHost", s.mqttHost, sizeof(s.mqttHost));

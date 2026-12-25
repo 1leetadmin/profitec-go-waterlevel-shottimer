@@ -76,6 +76,11 @@ without touching.
 
 ## First start
 
+On the very first start (and after Setup > **Walkthrough**) a five-step
+walkthrough asks about the screen colours, touch, the machine, the sensor
+(live bar: flush and watch it jump) and Wi-Fi (scan a QR code to join the
+hotspot). **Skip all** leaves it. The steps below are the same by hand.
+
 1. The boot logo shows for 3 s. If taps land in the wrong place, **hold a
    finger on the screen during the logo** (1.5 s) to start the touch
    calibration: press the centre of three crosses with a fingernail or stylus.
@@ -191,6 +196,45 @@ enough to risk crashes during a shot, so it is left out. The useful reason to
 add it would be reading a Bluetooth scale for the weight; for now the weight
 is typed in after the shot. Home Assistant goes over Wi-Fi (MQTT) instead.
 
+## New in cyd-r7: shot screen and everyday UI
+
+Shot screen (Setup > **Shot face**, **Theme**, and the advanced rows):
+
+1. **Ring** that fills towards the target, with a tick at the target and a
+   thin red ring for time past it.
+2. **Pre-infusion and extraction** shown apart once you tap the screen at the
+   first drip (the timer can't feel the drip itself, and an E61's pre-infusion
+   isn't a separate pump phase, so the tap is what splits the two). Also on
+   the result screen, in the log and on the web page.
+3. **Best shot's graph** (grey) behind the live one: the highest-scoring
+   earlier shot of the same recipe on the same machine (a "Good" taste
+   counts extra). Setup > Best shot graph.
+4. **Flash at target**: the whole screen flashes in the zone colour for two
+   seconds, twice a second. Setup > Flash at target.
+5. **Last shot's time** in small digits while brewing. Setup > Last shot time.
+6. **Minimal** face: only the seconds. Tap = first drip, hold = stop.
+7. **E61 gauge** face: an analogue dial with the colour zones, a needle and a
+   target mark, scale 0 to 1.5 x the target.
+
+Everyday:
+
+8. **Swipe** left or right to change tabs.
+9. **Walkthrough** on first start (above).
+10. **Home screen parts** on/off: clock, last shot, beans, Start/Cool
+    buttons, status line (Setup or web page).
+11. **Rocket** and **VBM** themes, plus **Machine**, which follows the
+    Machine setting so each timer matches its machine. Themes are one table
+    at the top of `ui.cpp`; a new row shows up everywhere.
+12. **High contrast**: white and yellow on black, larger text in Setup.
+13. **Undo** a deleted shot: tap the box within 5 seconds.
+14. **Wipe lock**: hold Home for a second (or Setup > Lock to wipe) and touch
+    is off for 30 s (Setup > Wipe lock).
+15. **Idle screen**: after 5 min (Setup > Idle after) a big clock with the
+    date and last shot, or the logo. A tap wakes it; the backlight still
+    turns off at Sleep after.
+16. **QR codes** on the Wi-Fi tab: one to join the hotspot, one to open the
+    web page.
+
 ## How a shot is detected
 
 Exactly as in the ESP32 build: 500 accelerometer samples a second, worked out
@@ -224,6 +268,9 @@ most likely to need a tweak:
 * **Touch (cyd-r5)**: the touch chip is now read in software so the microSD
   card can use the SPI unit. Same readings as before, but if touch stops
   working after the update, that's the first suspect.
+* **cyd-r7 screens**: the gauge, QR codes and walkthrough are drawn blind;
+  sizes and positions may need nudging once seen on the panel. Sideways
+  swipes depend on how cleanly the resistive panel tracks a drag.
 * **microSD**: card detection and writing (FAT32 cards up to 32 GB).
 * **Home Assistant**: discovery tested only against the MQTT discovery format,
   not a live Home Assistant.

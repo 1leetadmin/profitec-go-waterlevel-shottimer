@@ -95,7 +95,7 @@ button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;backgroun
   <small>Tip: Auto-calibrate on the timer (Setup tab, "Auto-calibrate") sets the threshold for you.</small>
  </div>
  <div class="card"><h3>Screen</h3>
-  <div class="two"><div><label>Theme</label><select name="theme"><option value="0">Classic</option><option value="1">Zones</option><option value="2">Digits</option><option value="3">Night</option><option value="4">Mono</option></select></div>
+  <div class="two"><div><label>Theme</label><select name="theme"></select></div>
   <div><label>Rotation</label><select name="rotation"><option value="0">Normal</option><option value="1">Upside down</option></select></div></div>
   <div class="two"><div><label>Panel (fixes colours)</label><select name="panel"><option value="0">ILI9341 (one USB port)</option><option value="1">ST7789 (micro-USB + USB-C)</option><option value="2">ST7789 alt start-up</option></select></div>
   <div><label>Swap red/blue</label><select name="swapRB"><option value="0">No</option><option value="1">Yes</option></select></div></div>
@@ -119,6 +119,20 @@ button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;backgroun
   <div><label>Keep result (s, 0 = until next shot or tap)</label><input name="resultHoldS" type="number" step="5"></div></div>
   <div class="two"><div><label>Cooling flush (s)</label><input name="coolFlushS" type="number"></div>
   <div><label>Setup on the timer shows</label><select name="setupAdvanced"><option value="0">Basic</option><option value="1">All (advanced)</option></select></div></div>
+ </div>
+ <div class="card"><h3>Shot face and screens</h3>
+  <div class="two"><div><label>Shot face</label><select name="shotFace"><option value="0">Ring</option><option value="1">E61 gauge</option><option value="2">Minimal (seconds only)</option></select></div>
+  <div><label>Flash the screen at the target</label><select name="targetFlash"><option value="0">Off</option><option value="1">On</option></select></div></div>
+  <div class="two"><div><label>Last shot's time while brewing</label><select name="showLast"><option value="0">Off</option><option value="1">On</option></select></div>
+  <div><label>Best shot's graph behind the live one</label><select name="showBest"><option value="0">Off</option><option value="1">On</option></select></div></div>
+  <div class="two"><div><label>High contrast, large text</label><select name="bigText"><option value="0">Off</option><option value="1">On</option></select></div>
+  <div><label>Screen lock for wiping (s)</label><input name="wipeLockS" type="number"></div></div>
+  <div class="two"><div><label>Idle screen</label><select name="idleMode"><option value="0">Off</option><option value="1">Clock</option><option value="2">Logo</option></select></div>
+  <div><label>Idle after (min)</label><input name="idleMin" type="number"></div></div>
+  <label>Home screen shows</label>
+  <div class="two"><div><label>Clock</label><select name="homeClock"><option value="0">Off</option><option value="1">On</option></select></div><div><label>Last shot</label><select name="homeLast"><option value="0">Off</option><option value="1">On</option></select></div></div>
+  <div class="two"><div><label>Beans</label><select name="homeBeans"><option value="0">Off</option><option value="1">On</option></select></div><div><label>Start / Cool buttons</label><select name="homeButtons"><option value="0">Off</option><option value="1">On</option></select></div></div>
+  <div class="two"><div><label>Status line</label><select name="homeStatus"><option value="0">Off</option><option value="1">On</option></select></div><div></div></div>
  </div>
  <div class="card"><h3>Service</h3>
   <div class="two"><div><label>Warm-up time (min)</label><input name="warmupMin" type="number"></div>
@@ -212,7 +226,7 @@ async function loadHist(){H=await (await fetch("/api/history")).json();const tb=
  H.forEach((r,i)=>{const tr=document.createElement("tr");tr.style.cursor="pointer";tr.onclick=()=>openShot(i);
  [r.t||"-",r.s+"s"+(r.flush?(r.refill?" refill":" flush"):"")+(r.manual?" (manual)":""),r.flush?"":r.score,TN[r.taste]||"",r.yield?r.yield+"g":"",[r.bean,r.grind].filter(x=>x).join(" / ")].forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)})}
 async function openShot(i){SI=i;const r=H[i];$("shot").style.display="block";$("shotT").textContent=(r.t||"")+"  "+r.s+" s"+(r.flush?" (flush)":"  score "+r.score);
- $("shotInfo").textContent=[r.machine,r.recipe,r.dose+" g in",r.yield?r.yield+" g out, 1:"+(r.yield/r.dose).toFixed(2):"",r.drip?"first drip "+r.drip+" s":"",r.bean,r.roast>=0?r.roast+" days off roast":"",r.grind?"grind "+r.grind:""].filter(x=>x).join(" · ");
+ $("shotInfo").textContent=[r.machine,r.recipe,r.dose+" g in",r.yield?r.yield+" g out, 1:"+(r.yield/r.dose).toFixed(2):"",r.drip?"pre-infusion "+r.drip+" s, extraction "+(r.s-r.drip).toFixed(1)+" s":"",r.bean,r.roast>=0?r.roast+" days off roast":"",r.grind?"grind "+r.grind:""].filter(x=>x).join(" · ");
  $("sTaste").value=r.taste;$("sYield").value=r.yield||"";$("sFlip").textContent=r.flush?"Make it a shot":"Make it a flush";
  $("sCsv").onclick=()=>location="/api/trace?id="+r.rec;
  const c=$("sg"),x=c.getContext("2d");x.clearRect(0,0,c.width,c.height);$("shot").scrollIntoView();
@@ -237,6 +251,7 @@ function fillBags(){const bs=$("bags");if(!bs.childElementCount){let h="";for(le
   if(!n)continue;const p=document.createElement("option");p.value=i;p.textContent=n;a.appendChild(p)}a.value=S.activeBag}
 function saveBags(){const d={activeBag:$("activeBag").value};$("bags").querySelectorAll("input").forEach(e=>d[e.dataset.b]=e.value);post("/api/settings",d).then(()=>{alert("Saved");loadSettings()}).catch(()=>alert("Not saved (password?)"))}
 async function loadSettings(){S=await (await fetch("/api/settings")).json();
+ const th=document.querySelector('select[name=theme]');th.textContent="";(S.themes||[]).forEach((n,i)=>{const o=document.createElement("option");o.value=i;o.textContent=n;th.appendChild(o)});
  const f=$("setf");for(const k in S){const e=f.elements[k];if(e&&e.type!="password")e.value=S[k]}
  $("bean").value=S.bean;$("grind").value=S.grind;
  const ps=$("presets");ps.textContent="";const sel=$("preset");sel.textContent="";

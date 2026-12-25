@@ -14,5 +14,7 @@ namespace Ui {
     void startTouchCalibration();
     uint32_t warmupLeftS();  // seconds until READY (0 = ready/off)
     uint32_t onSinceS();
-    void renderNow();        // draw a frame now (used during wireless updates)
+    void renderNow();
+    int themeCount();        // themes table (ui.cpp), for the web page
+    const char* themeName(int i);        // draw a frame now (used during wireless updates)
 }

@@ -5,11 +5,12 @@
 #include <Arduino.h>
 
 namespace Touch {
-    enum Event { NONE, DOWN, TAP, LONG, DRAG };
+    enum Event { NONE, DOWN, TAP, LONG, DRAG, SWIPE };
     struct Info {
         Event ev;
         int x, y;        // screen position (TAP/LONG: where the finger went down)
         int dy;          // DRAG: pixels moved since the last DRAG event
+                         // SWIPE: dy = sideways distance of a finished sideways drag (+ = to the right)
     };
     void begin();
     Info poll();                 // call every loop pass

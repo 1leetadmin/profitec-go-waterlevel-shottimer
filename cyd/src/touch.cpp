@@ -184,6 +184,11 @@ Info poll() {
         isDown = false;
         if(!dragging && !longSent) {
             info.ev = TAP; info.x = startX; info.y = startY;
+        } else if(dragging) {
+            int dx = lastX - startX, ady = abs(lastY - startY);
+            if(abs(dx) > 60 && abs(dx) > 2 * ady) {
+                info.ev = SWIPE; info.x = startX; info.y = startY; info.dy = dx;
+            }
         }
     }
     return info;

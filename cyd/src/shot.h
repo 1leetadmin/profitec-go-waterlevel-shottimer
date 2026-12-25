@@ -72,7 +72,9 @@ namespace Shot {
     void historyRaw(const uint8_t*& data, size_t& len, int& head, int& count);
     bool restoreHistory(const uint8_t* data, size_t len, int head, int count);
     void setFlush(int i, bool flush);   // correct a record (and learn from it)
-    void remove(int i);                 // delete a record
+    void remove(int i);                 // delete a record (can be undone once)
+    bool undoRemove();                  // put the last deleted record back
+    bool canUndo();
     void setTaste(int i, uint8_t taste);
     void setYield(int i, uint16_t yieldDg);
     bool record(int i, ShotRecord*& out);   // direct access (for edits)

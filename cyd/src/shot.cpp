@@ -462,23 +462,54 @@ void setFlush(int i, bool flush) {
     saveHistory();
 }
 
+namespace {
+    ShotRecord undoRec;
+    int undoIdx = -1;
+    void countRecord(const ShotRecord& r, int d) {
+        Counters& c = Store::c;
+        auto add = [d](uint32_t& v) { if(d > 0) v++; else if(v) v--; };
+        if(r.flush) { add(c.lifetimeFlushes); return; }
+        add(c.lifetimeShots); add(c.shotsSinceBackflush); add(c.shotsSinceDescale); add(c.shotsSinceGasket);
+        if(d > 0) sessionShots++; else if(sessionShots) sessionShots--;
+    }
+}
+
+bool canUndo() { return undoIdx >= 0; }
+
+bool undoRemove() {
+    if(undoIdx < 0) return false;
+    ShotRecord all[HISTORY_LEN];
+    int n = 0;
+    int ins = constrain(undoIdx, 0, histCount);      // newest-first position
+    for(int k = histCount - 1; k >= -1; k--) {         // oldest first
+        if(k == ins - 1 && n < HISTORY_LEN) all[n++] = undoRec;
+        if(k < 0) break;
+        ShotRecord r;
+        history(k, r);
+        if(n < HISTORY_LEN) all[n++] = r;
+    }
+    memset(hist, 0, sizeof(hist));
+    for(int k = 0; k < n; k++) hist[k] = all[k];
+    histCount = n;
+    histHead = n % HISTORY_LEN;
+    countRecord(undoRec, 1);
+    undoIdx = -1;
+    Store::saveCounters();
+    saveHistory();
+    return true;
+}
+
 void remove(int i) {
     if(i < 0 || i >= histCount) return;
+    history(i, undoRec);
+    undoIdx = i;
     ShotRecord all[HISTORY_LEN];
     int n = 0;
     for(int k = histCount - 1; k >= 0; k--) {          // oldest first
         ShotRecord r;
         history(k, r);
         if(k == i) {
-            Counters& c = Store::c;
-            if(r.flush) { if(c.lifetimeFlushes) c.lifetimeFlushes--; }
-            else {
-                if(c.lifetimeShots) c.lifetimeShots--;
-                if(c.shotsSinceBackflush) c.shotsSinceBackflush--;
-                if(c.shotsSinceDescale) c.shotsSinceDescale--;
-                if(c.shotsSinceGasket) c.shotsSinceGasket--;
-                if(sessionShots) sessionShots--;
-            }
+            countRecord(r, -1);
             continue;
         }
         all[n++] = r;

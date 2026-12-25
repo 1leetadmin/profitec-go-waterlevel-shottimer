@@ -12,6 +12,7 @@
 #include "storage.h"
 #include <TFT_eSPI.h>
 #include <time.h>
+#include <qrcode.h>
 #include "../../include/logo.h"
 
 namespace {
@@ -25,38 +26,60 @@ namespace {
     const int NUM_PANELS = 3;
 
     // ---------- themes ----------
-    const char* THEME_NAMES[] = {"Classic", "Zones", "Digits", "Night", "Mono"};
-    const int NUM_THEMES = 5;
-
     uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
         return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
     }
+    constexpr uint32_t RGB(uint8_t r, uint8_t g, uint8_t b) { return ((uint32_t)r << 16) | ((uint32_t)g << 8) | b; }
 
     struct Palette {
         uint16_t bg, fg, dim, accent, green, orange, red, track, button, ink;
+        bool oneColour;      // progress in the accent colour only (no zones)
+        bool bar;            // progress bar under the digits instead of a ring
     };
 
+    // ---------- themes ----------
+    // One row per theme. To add a look, add a row here (colours as 0xRRGGBB):
+    // it then shows up in Setup > Theme, on the web page and in the Home tap cycle.
+    struct ThemeDef {
+        const char* name;
+        uint32_t bg, fg, dim, accent, green, orange, red, track, button, ink;
+        uint8_t flags;       // 1 = one colour, 2 = bar
+    };
+    const ThemeDef THEMES[] = {
+        {"Classic", RGB(0,0,0), RGB(255,255,255), RGB(140,140,140), RGB(0,200,255), RGB(0,220,80), RGB(255,150,0), RGB(255,40,40), RGB(45,45,45), RGB(60,60,70), RGB(0,0,0), 1},
+        {"Zones",   RGB(0,0,0), RGB(255,255,255), RGB(140,140,140), RGB(0,200,255), RGB(0,220,80), RGB(255,150,0), RGB(255,40,40), RGB(45,45,45), RGB(60,60,70), RGB(0,0,0), 0},
+        {"Digits",  RGB(0,0,0), RGB(255,255,255), RGB(140,140,140), RGB(0,200,255), RGB(0,220,80), RGB(255,150,0), RGB(255,40,40), RGB(45,45,45), RGB(60,60,70), RGB(0,0,0), 2},
+        {"Night",   RGB(0,0,0), RGB(200,30,20), RGB(110,20,10), RGB(200,30,20), RGB(200,30,20), RGB(200,30,20), RGB(200,30,20), RGB(40,5,0), RGB(60,10,5), RGB(0,0,0), 0},
+        {"Mono",    RGB(0,0,0), RGB(255,255,255), RGB(140,140,140), RGB(255,255,255), RGB(255,255,255), RGB(255,255,255), RGB(255,255,255), RGB(45,45,45), RGB(60,60,70), RGB(0,0,0), 0},
+        // machine looks: Rocket (chrome and red), VBM (dark with copper)
+        {"Rocket",  RGB(6,6,8), RGB(235,238,242), RGB(150,155,162), RGB(215,25,35), RGB(0,210,90), RGB(255,160,0), RGB(230,30,40), RGB(52,54,58), RGB(70,72,78), RGB(0,0,0), 0},
+        {"VBM",     RGB(10,14,26), RGB(246,236,216), RGB(160,150,135), RGB(205,127,50), RGB(120,200,90), RGB(230,160,60), RGB(220,70,50), RGB(36,40,56), RGB(56,52,62), RGB(10,14,26), 0},
+        {"Machine", 0,0,0,0,0,0,0,0,0,0, 0},   // Rocket or VBM, whichever machine this timer is set to
+    };
+    const int NUM_THEMES = sizeof(THEMES) / sizeof(THEMES[0]);
+    const int THEME_MACHINE = NUM_THEMES - 1;
+    const char* THEME_NAMES[NUM_THEMES];
+
+    uint16_t c16(uint32_t c) { return rgb(c >> 16, (c >> 8) & 0xFF, c & 0xFF); }
+
+    int themeIndex() {
+        int t = Store::s.theme < NUM_THEMES ? Store::s.theme : 1;
+        if(t == THEME_MACHINE) t = strncasecmp(Store::machineName(), "VBM", 3) == 0 ? 6 : 5;
+        return t;
+    }
+
     Palette pal() {
+        const ThemeDef& d = THEMES[themeIndex()];
         Palette p;
-        p.bg = rgb(0, 0, 0);
-        p.fg = rgb(255, 255, 255);
-        p.dim = rgb(140, 140, 140);
-        p.accent = rgb(0, 200, 255);
-        p.green = rgb(0, 220, 80);
-        p.orange = rgb(255, 150, 0);
-        p.red = rgb(255, 40, 40);
-        p.track = rgb(45, 45, 45);
-        p.button = rgb(60, 60, 70);
-        p.ink = rgb(0, 0, 0);
-        switch(Store::s.theme) {
-            case 3: // Night: everything dark red
-                p.fg = rgb(200, 30, 20); p.dim = rgb(110, 20, 10);
-                p.accent = p.green = p.orange = p.red = rgb(200, 30, 20);
-                p.track = rgb(40, 5, 0); p.button = rgb(60, 10, 5);
-                break;
-            case 4: // Mono
-                p.accent = p.green = p.orange = p.red = rgb(255, 255, 255);
-                break;
+        p.bg = c16(d.bg); p.fg = c16(d.fg); p.dim = c16(d.dim); p.accent = c16(d.accent);
+        p.green = c16(d.green); p.orange = c16(d.orange); p.red = c16(d.red);
+        p.track = c16(d.track); p.button = c16(d.button); p.ink = c16(d.ink);
+        p.oneColour = d.flags & 1;
+        p.bar = d.flags & 2;
+        if(Store::s.bigText) {           // high contrast on top of any theme
+            p.bg = rgb(0, 0, 0); p.fg = rgb(255, 255, 255); p.dim = rgb(215, 215, 215);
+            p.accent = rgb(255, 230, 0); p.track = rgb(90, 90, 90); p.button = rgb(40, 40, 40);
+            p.ink = rgb(0, 0, 0);
         }
         return p;
     }
@@ -67,13 +90,13 @@ namespace {
 
     // running shot: progress zones
     uint16_t zoneColor(const Palette& p, float t) {
-        if(Store::s.theme == 0) return p.accent;   // Classic: one colour
+        if(p.oneColour) return p.accent;   // Classic: one colour
         return zoneIdxColor(p, Store::zoneOf(t));
     }
 
     // finished shot: how close to the target it was
     uint16_t resultColor(const Palette& p, float t) {
-        if(Store::s.theme == 0) return p.accent;
+        if(p.oneColour) return p.accent;
         return zoneIdxColor(p, Store::resultZoneOf(t));
     }
 
@@ -88,7 +111,7 @@ namespace {
     // ---------- pages and modes ----------
     enum Page { HOME, STATS, HISTORY, SERVICE, WIFI, SETUP, NUM_PAGES };
     const char* TAB_NAMES[] = {"Home", "Stats", "Log", "Service", "Wi-Fi", "Setup"};
-    enum Mode { M_PAGE, M_EDIT, M_CALIB, M_TOUCHCAL, M_METER, M_COOL, M_BF, M_DETAIL };
+    enum Mode { M_PAGE, M_EDIT, M_CALIB, M_TOUCHCAL, M_METER, M_COOL, M_BF, M_DETAIL, M_WIZ, M_LOCK };
     Page page = HOME;
     Mode mode = M_PAGE;
     int histTop = 0, histSel = 0;
@@ -245,7 +268,7 @@ namespace {
 
     // ---------- settings list ----------
     enum ItemType { T_FLOAT, T_U8, T_U16, T_ENUM, T_ACTION, T_DG };
-    enum Action { A_NONE, A_CALIB, A_TOUCHCAL, A_WIFI, A_BEEP, A_RESTART, A_METER, A_CLEARDRIFT };
+    enum Action { A_NONE, A_CALIB, A_TOUCHCAL, A_WIFI, A_BEEP, A_RESTART, A_METER, A_CLEARDRIFT, A_WIZARD, A_LOCK };
     struct Item {
         const char* name;
         ItemType type;
@@ -263,6 +286,8 @@ namespace {
     const char* BEEP_NAMES[] = {"Off", "Quiet", "Loud"};
     const char* AUTOB_NAMES[] = {"Off", "On", "On (rev)"};
     const char* SHOW_NAMES[] = {"Basic", "All (advanced)"};
+    const char* FACE_NAMES[] = {"Ring", "E61 gauge", "Minimal"};
+    const char* IDLE_NAMES[] = {"Off", "Clock", "Logo"};
     const char* presetNames[NUM_PRESETS];
     const char* profileNames[NUM_PROFILES];
     char bagLabel[NUM_BAGS + 1][24];
@@ -278,6 +303,8 @@ namespace {
         {"Recipe", T_ENUM, &Store::s.preset, 0, NUM_PRESETS - 1, 1, presetNames, NUM_PRESETS, A_NONE, ""},
         {"Target time", T_U8, nullptr, 10, 60, 1, nullptr, 0, A_NONE, " s"},
         {"Bean bag", T_ENUM, &uiBag, 0, NUM_BAGS, 1, bagNames, NUM_BAGS + 1, A_NONE, ""},
+        {"Shot face", T_ENUM, &Store::s.shotFace, 0, 2, 1, FACE_NAMES, 3, A_NONE, ""},
+        {"Theme", T_ENUM, &Store::s.theme, 0, NUM_THEMES - 1, 1, THEME_NAMES, NUM_THEMES, A_NONE, ""},
         {"Huge digits", T_ENUM, &Store::s.digitSize, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"Count down", T_ENUM, &Store::s.countdown, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"Beep before", T_U8, &Store::s.preBeepS, 0, 10, 1, nullptr, 0, A_NONE, " s"},
@@ -306,7 +333,20 @@ namespace {
         {"Backflush cycles", T_U8, &Store::s.bfCycles, 1, 10, 1, nullptr, 0, A_NONE, ""},
         {"Backflush on", T_U8, &Store::s.bfOnS, 3, 30, 1, nullptr, 0, A_NONE, " s"},
         {"Backflush off", T_U8, &Store::s.bfOffS, 3, 30, 1, nullptr, 0, A_NONE, " s"},
-        {"Theme", T_ENUM, &Store::s.theme, 0, NUM_THEMES - 1, 1, THEME_NAMES, NUM_THEMES, A_NONE, ""},
+        {"Flash at target", T_ENUM, &Store::s.targetFlash, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Last shot time", T_ENUM, &Store::s.showLast, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Best shot graph", T_ENUM, &Store::s.showBest, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"High contrast", T_ENUM, &Store::s.bigText, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Home clock", T_ENUM, &Store::s.homeClock, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Home last shot", T_ENUM, &Store::s.homeLast, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Home beans", T_ENUM, &Store::s.homeBeans, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Home buttons", T_ENUM, &Store::s.homeButtons, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Home status", T_ENUM, &Store::s.homeStatus, 0, 1, 1, OFFON, 2, A_NONE, ""},
+        {"Idle screen", T_ENUM, &Store::s.idleMode, 0, 2, 1, IDLE_NAMES, 3, A_NONE, ""},
+        {"Idle after", T_U8, &Store::s.idleMin, 1, 60, 1, nullptr, 0, A_NONE, " min"},
+        {"Wipe lock", T_U8, &Store::s.wipeLockS, 10, 120, 5, nullptr, 0, A_NONE, " s"},
+        {"Lock to wipe", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_LOCK, ""},
+        {"Walkthrough", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_WIZARD, ""},
         {"Test beep", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_BEEP, ""},
         {"Status LED", T_ENUM, &Store::s.led, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"LED brightness", T_U8, &Store::s.ledBright, 5, 100, 5, nullptr, 0, A_NONE, " %"},
@@ -330,7 +370,7 @@ namespace {
         {"Restart", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_RESTART, ""},
     };
     const int NUM_ITEMS = sizeof(items) / sizeof(items[0]);
-    const int NUM_BASIC = 13;           // the first rows above = Basic view
+    const int NUM_BASIC = 15;           // the first rows above = Basic view
     int IDX_TARGET = -1, IDX_GREEN = -1, IDX_ORANGE = -1;
     int nVisible() { return Store::s.setupAdvanced ? NUM_ITEMS : NUM_BASIC; }
 
@@ -352,6 +392,7 @@ namespace {
             IDX_GREEN = itemIndex("Green until");
             IDX_ORANGE = itemIndex("Orange until");
         }
+        for(int i = 0; i < NUM_THEMES; i++) THEME_NAMES[i] = THEMES[i].name;
         for(int i = 0; i < NUM_PRESETS; i++) presetNames[i] = Store::s.presets[i].name;
         for(int i = 0; i < NUM_PROFILES; i++) profileNames[i] = Store::s.prof[i].name;
         uiProfile = Store::s.profile;
@@ -552,6 +593,30 @@ namespace {
         }
     }
 
+    // best earlier shot of this recipe on this machine, drawn behind the live graph
+    uint16_t bestLvl[SHOT_MAX_S * 10];
+    uint8_t bestRat[SHOT_MAX_S * 10];
+    int bestN = 0;
+    float bestS = 0;
+
+    void loadBest() {
+        bestN = 0; bestS = 0;
+        if(!Store::s.showBest) return;
+        int bi = -1, bscore = -1;
+        for(int i = 0; i < Shot::historyCount(); i++) {
+            ShotRecord r;
+            if(!Shot::history(i, r) || r.flush || !r.traceId || r.score > 100) continue;
+            if(r.preset != Store::s.preset || r.profile != Store::s.profile) continue;
+            int sc = r.score + (r.taste == 2 ? 15 : 0);     // a "Good" taste counts extra
+            if(sc > bscore) { bscore = sc; bi = i; }
+        }
+        if(bi < 0) return;
+        ShotRecord r;
+        Shot::history(bi, r);
+        if(Storage::readRun(r.traceId, bestLvl, bestRat, bestN, SHOT_MAX_S * 10)) bestS = r.durationDs / 10.0f;
+        else bestN = 0;
+    }
+
     void drawGraph(int x, int y, int w, int h, const Palette& p) {
         spr.drawRect(x, y, w, h, p.track);
         int n = Shot::traceLen();
@@ -559,11 +624,24 @@ namespace {
         // threshold line at 1/4 of full scale (scale = 4x threshold)
         int ty = y + h - 1 - (h - 2) / 4;
         for(int xx = x + 1; xx < x + w - 1; xx += 3) spr.drawPixel(xx, ty, p.dim);
-        if(n < 2) return;
         int cols = w - 2;
+        int span = max(n, cols);
+        if(bestN > 1) {
+            float full = Store::s.vibThresh * 4;
+            int prevY = -1;
+            for(int i = 0; i < cols; i++) {
+                int idx = (int)((long)i * span / cols);
+                if(idx >= bestN) break;
+                int v = (int)constrain(bestLvl[idx] / 100.0f / full * (h - 2), 0.0f, (float)(h - 2));
+                int yy = y + h - 1 - v;
+                if(prevY >= 0) spr.drawLine(x + i, prevY, x + 1 + i, yy, p.dim);
+                prevY = yy;
+            }
+        }
+        if(n < 2) return;
         for(int i = 0; i < cols; i++) {
-            int idx = n <= cols ? i : (int)((long)i * n / cols);
-            if(n <= cols && i >= n) break;
+            int idx = (int)((long)i * span / cols);
+            if(idx >= n) break;
             int v = tr[idx] * (h - 2) / 255;
             spr.drawFastVLine(x + 1 + i, y + h - 1 - v, v, p.accent);
         }
@@ -647,6 +725,105 @@ namespace {
         snprintf(small, ns, ".%d s", (int)((t - whole) * 10) % 10);
     }
 
+    uint32_t flashUntil = 0;         // whole-screen flash at the target
+
+    // pre-infusion (pump on to first drip) and extraction (first drip on), from the drip tap
+    void phaseText(float t, char* b, size_t nb) {
+        float d = Shot::dripS();
+        if(d > 0) snprintf(b, nb, "pre %.1f  ext %.1f", d, max(0.0f, t - d));
+        else snprintf(b, nb, "%s", Shot::manual() ? "manual: tap Stop" : "tap = first drip");
+    }
+
+    // right-hand panel of the ring and gauge faces
+    void drawShotPanel(const Palette& p, float t) {
+        const Preset& pr = Store::preset();
+        char b[40];
+        const int ix = 236, iw = W - ix - 4;
+        spr.setTextDatum(TL_DATUM);
+        spr.setTextColor(p.fg, p.bg);
+        spr.drawString(pr.name, ix, 4, 2);
+        spr.setTextColor(p.dim, p.bg);
+        snprintf(b, sizeof(b), "target %ds", pr.targetS);
+        spr.drawString(b, ix, 20, 2);
+        ShotRecord last;
+        if(Store::s.showLast && lastRealShot(last)) {
+            snprintf(b, sizeof(b), "last %.1fs", last.durationDs / 10.0f);
+            spr.drawString(b, ix, 36, 2);
+        }
+        drawGraph(ix, 56, iw, 92, p);
+        if(bestN > 1) {
+            snprintf(b, sizeof(b), "grey: best %.0fs", bestS);
+            spr.drawString(b, ix, 150, 1);
+        }
+        phaseText(t, b, sizeof(b));
+        spr.setTextColor(Shot::dripS() > 0 ? p.accent : p.dim, p.bg);
+        spr.drawString(b, ix, 164, 1);
+        if(Shot::state() == Shot::ARMING) {
+            spr.setTextColor(p.dim, p.bg);
+            spr.drawString("starting...", ix, 178, 1);
+        }
+        button(R_STOP, "Stop", p.button, p.fg, 4);
+    }
+
+    // point on a gauge arc: angle clockwise from 6 o'clock (TFT_eSPI arcs)
+    void gaugePt(int cx, int cy, float r, float a, int& x, int& y) {
+        float rad = a * DEG_TO_RAD;
+        x = cx - (int)lroundf(sinf(rad) * r);
+        y = cy + (int)lroundf(cosf(rad) * r);
+    }
+
+    void drawGauge(const Palette& p, float t) {
+        const Preset& pr = Store::preset();
+        const int cx = 116, cy = 116, r = 110;
+        int maxS = max(30, (int)((pr.targetS * 1.5f + 4) / 5) * 5);
+        auto ang = [&](float v) { return 45.0f + 270.0f * constrain(v / maxS, 0.0f, 1.0f); };
+        // bezel and face
+        spr.fillCircle(cx, cy, r, p.track);
+        spr.fillCircle(cx, cy, r - 5, p.bg);
+        // colour band
+        for(int sec = 0; sec < maxS; sec++) {
+            uint16_t c = p.oneColour ? p.accent : zoneIdxColor(p, Store::zoneOf(sec + 0.5f));
+            spr.drawArc(cx, cy, r - 8, r - 16, (uint32_t)ang(sec), (uint32_t)ang(sec + 1), c, p.bg, false);
+        }
+        // ticks and numbers
+        spr.setTextDatum(MC_DATUM);
+        spr.setTextColor(p.fg, p.bg);
+        for(int sec = 0; sec <= maxS; sec++) {
+            bool major = sec % 5 == 0;
+            if(!major && maxS > 45) continue;
+            int x0, y0, x1, y1;
+            gaugePt(cx, cy, r - 18, ang(sec), x0, y0);
+            gaugePt(cx, cy, r - (major ? 30 : 24), ang(sec), x1, y1);
+            spr.drawWideLine(x0, y0, x1, y1, major ? 3 : 1, p.fg, p.bg);
+            if(major && sec % 10 == 0) {
+                int xn, yn;
+                gaugePt(cx, cy, r - 44, ang(sec), xn, yn);
+                spr.drawNumber(sec, xn, yn, 2);
+            }
+        }
+        // target mark
+        if(pr.targetS) {
+            int x0, y0, x1, y1;
+            gaugePt(cx, cy, r - 6, ang(pr.targetS), x0, y0);
+            gaugePt(cx, cy, r - 20, ang(pr.targetS), x1, y1);
+            spr.drawWideLine(x0, y0, x1, y1, 4, p.accent, p.bg);
+        }
+        // digital read-out and label
+        char big[12], small[12];
+        timeText(t, pr.targetS, big, sizeof(big), small, sizeof(small));
+        spr.setTextColor(p.fg, p.bg);
+        spr.drawString(big, cx, cy + 52, 6);
+        spr.setTextColor(p.dim, p.bg);
+        spr.drawString("SHOT  s", cx, cy - 40, 2);
+        // needle
+        int nx, ny, tx, ty;
+        gaugePt(cx, cy, r - 14, ang(t), nx, ny);
+        gaugePt(cx, cy, 16, ang(t) + 180, tx, ty);
+        spr.drawWedgeLine(tx, ty, nx, ny, 5, 1, p.red, p.bg);
+        spr.fillCircle(cx, cy, 9, p.dim);
+        spr.fillCircle(cx, cy, 4, p.bg);
+    }
+
     void drawShot(const Palette& p) {
         float t = Shot::elapsedS();
         const Preset& pr = Store::preset();
@@ -655,10 +832,35 @@ namespace {
         char big[12], small[12], b[40];
         timeText(t, pr.targetS, big, sizeof(big), small, sizeof(small));
 
+        // flash at the target: whole screen in the zone colour, twice a second
+        if((int32_t)(millis() - flashUntil) < 0 && (millis() / 250) % 2 == 0) {
+            spr.fillSprite(col);
+            spr.setTextDatum(MC_DATUM);
+            spr.setTextColor(p.ink, col);
+            spr.setTextSize(3);
+            spr.drawString(big, W / 2, H / 2, 7);
+            spr.setTextSize(1);
+            return;
+        }
+
+        if(Store::s.shotFace == 2) {
+            // minimal: only the seconds. Tap = first drip, hold = stop
+            spr.setTextDatum(MC_DATUM);
+            spr.setTextColor(p.oneColour ? p.fg : col, p.bg);
+            spr.setTextSize(3);
+            spr.drawString(big, W / 2, H / 2, 7);
+            spr.setTextSize(1);
+            return;
+        }
+        if(Store::s.shotFace == 1) {
+            drawGauge(p, t);
+            drawShotPanel(p, t);
+            return;
+        }
         if(Store::s.digitSize) {
             // huge digits for reading across the kitchen: number fills the screen
             spr.setTextDatum(MC_DATUM);
-            spr.setTextColor(Store::s.theme == 0 ? p.fg : col, p.bg);
+            spr.setTextColor(p.oneColour ? p.fg : col, p.bg);
             spr.setTextSize(3);
             spr.drawString(big, W / 2 - 10, 104, 7);   // ~144 px tall
             spr.setTextSize(1);
@@ -667,46 +869,37 @@ namespace {
             spr.fillRect(8, 222, W - 16, 12, p.track);
             spr.fillRect(8, 222, (int)((W - 16) * constrain(frac, 0.0f, 1.0f)), 12, col);
             button(R_STOP_BIG, "Stop", p.button, p.fg);
-        } else {
-            const int cx = 114, cy = 120, r = 112;
-            if(Store::s.theme == 2) {
-                spr.fillRect(8, 214, 212, 10, p.track);
-                spr.fillRect(8, 214, (int)(212 * constrain(frac, 0.0f, 1.0f)), 10, col);
-            } else {
-                drawRing(cx, cy, r, 16, frac, col, p);
-            }
-            spr.setTextDatum(MC_DATUM);
-            spr.setTextColor(Store::s.theme == 2 ? col : p.fg, p.bg);
-            spr.setTextSize(2);
-            spr.drawString(big, cx, cy - 8, 7);       // 7-segment digits, ~96 px tall
-            spr.setTextSize(1);
-            spr.setTextColor(p.dim, p.bg);
-            spr.drawString(small, cx, cy + 56, 4);
-            // right-hand panel
-            const int ix = 236, iw = W - ix - 4;
             spr.setTextDatum(TL_DATUM);
-            spr.setTextColor(p.fg, p.bg);
-            spr.drawString(pr.name, ix, 6, 2);
-            spr.setTextColor(p.dim, p.bg);
-            snprintf(b, sizeof(b), "%.0fg > %.0fg", pr.doseDg / 10.0f, pr.yieldDg / 10.0f);
-            spr.drawString(b, ix, 24, 2);
-            snprintf(b, sizeof(b), "target %ds", pr.targetS);
-            spr.drawString(b, ix, 42, 2);
-            drawGraph(ix, 64, iw, 100, p);
-            button(R_STOP, "Stop", p.button, p.fg, 4);
+            phaseText(t, b, sizeof(b));
+            spr.setTextColor(Shot::dripS() > 0 ? p.accent : p.dim, p.bg);
+            spr.drawString(b, 6, 6, 2);
+            ShotRecord last;
+            if(Store::s.showLast && lastRealShot(last)) {
+                snprintf(b, sizeof(b), "last %.1fs", last.durationDs / 10.0f);
+                spr.setTextColor(p.dim, p.bg);
+                spr.drawString(b, 6, 24, 2);
+            }
+            return;
         }
-        // first drip / manual hints
-        spr.setTextDatum(TL_DATUM);
-        float d = Shot::dripS();
-        spr.setTextColor(d > 0 ? p.accent : p.dim, p.bg);
-        if(d > 0) snprintf(b, sizeof(b), "drip %.1fs", d);
-        else snprintf(b, sizeof(b), "%s", Shot::manual() ? "manual: tap Stop" : "tap = first drip");
-        if(Store::s.digitSize) spr.drawString(b, 6, 6, 2);
-        else spr.drawString(b, 236, 172, 1);
-        if(Shot::state() == Shot::ARMING) {
-            spr.setTextColor(p.dim, p.bg);
-            spr.drawString("starting...", Store::s.digitSize ? 6 : 236, Store::s.digitSize ? 24 : 182, Store::s.digitSize ? 2 : 1);
+        // ring face: fills towards the target, a tick marks the target, a
+        // second thin ring shows time past the target
+        const int cx = 114, cy = 120, r = 112;
+        if(p.bar) {
+            spr.fillRect(8, 214, 212, 10, p.track);
+            spr.fillRect(8, 214, (int)(212 * constrain(frac, 0.0f, 1.0f)), 10, col);
+        } else {
+            drawRing(cx, cy, r, 16, frac, col, p);
+            if(frac > 1) drawRing(cx, cy, r - 19, 4, frac - 1, p.red, p);
+            spr.fillRect(cx - 2, cy - r - 1, 4, 20, p.fg);     // target at 12 o'clock
         }
+        spr.setTextDatum(MC_DATUM);
+        spr.setTextColor(p.bar ? col : p.fg, p.bg);
+        spr.setTextSize(2);
+        spr.drawString(big, cx, cy - 8, 7);       // 7-segment digits, ~96 px tall
+        spr.setTextSize(1);
+        spr.setTextColor(p.dim, p.bg);
+        spr.drawString(small, cx, cy + 56, 4);
+        drawShotPanel(p, t);
     }
 
     // ---------- shot details (result screen and log) ----------
@@ -762,8 +955,8 @@ namespace {
         bool fl = r.flush;
         uint16_t col = fl ? p.dim : (r.targetS ? zoneIdxColor(p, fabsf(t - r.targetS) <= max(1, (int)Store::s.zoneWindowS) ? 0 :
                        fabsf(t - r.targetS) <= 2 * max(1, (int)Store::s.zoneWindowS) ? 1 : 2) : p.fg);
-        if(Store::s.theme == 0 && !fl) col = p.accent;
-        if(Store::s.zoneStyle == 1 && !fl && Store::s.theme) col = resultColor(p, t);
+        if(p.oneColour && !fl) col = p.accent;
+        if(Store::s.zoneStyle == 1 && !fl && !p.oneColour) col = resultColor(p, t);
         spr.setTextDatum(TL_DATUM);
         spr.setTextColor(col, p.bg);
         snprintf(b, sizeof(b), "%d", (int)t);
@@ -785,7 +978,11 @@ namespace {
         int y = 58;
         spr.setTextColor(p.dim, p.bg);
         if(!fl) {
-            if(r.dripDs) { snprintf(b, sizeof(b), "first drip %.1f s", r.dripDs / 10.0f); spr.drawString(b, 6, y, 2); y += 16; }
+            if(r.dripDs) {
+                snprintf(b, sizeof(b), "pre-infusion %.1f s, extraction %.1f s", r.dripDs / 10.0f,
+                         max(0, (int)r.durationDs - (int)r.dripDs) / 10.0f);
+                spr.drawString(b, 6, y, 2); y += 16;
+            }
             if(r.yieldDg) {
                 snprintf(b, sizeof(b), "%.1f g in  %.1f g out  1:%.1f", r.doseDg / 10.0f, r.yieldDg / 10.0f,
                          r.doseDg ? (float)r.yieldDg / r.doseDg : 0);
@@ -1047,7 +1244,11 @@ namespace {
         char b[48];
         // clock (tap = next theme)
         spr.setTextDatum(TL_DATUM);
-        if(Net::timeValid()) {
+        if(!Store::s.homeClock) {
+            // no clock: machine name in its place
+            spr.setTextColor(p.fg, p.bg);
+            spr.drawString(Store::machineName(), 10, 14, 4);
+        } else if(Net::timeValid()) {
             time_t now = time(nullptr);
             struct tm t;
             localtime_r(&now, &t);
@@ -1057,7 +1258,7 @@ namespace {
             strcpy(b, "--:--");
             spr.setTextColor(p.dim, p.bg);
         }
-        spr.drawString(b, 10, 8, 7);
+        if(Store::s.homeClock) spr.drawString(b, 10, 8, 7);
         // warm-up
         uint32_t left = Ui::warmupLeftS();
         if(Store::s.warmupMin > 0 && left > 0) {
@@ -1090,7 +1291,8 @@ namespace {
         // last shot
         spr.setTextDatum(TL_DATUM);
         ShotRecord last;
-        if(lastRealShot(last)) {
+        if(!Store::s.homeLast) {
+        } else if(lastRealShot(last)) {
             float t = last.durationDs / 10.0f;
             snprintf(b, sizeof(b), "Last %.1f s", t);
             spr.setTextColor(resultColor(p, t) == p.accent ? p.fg : resultColor(p, t), p.bg);
@@ -1105,7 +1307,7 @@ namespace {
         }
         // bean bag
         const Bag* bg = Store::bag();
-        if(bg) {
+        if(bg && Store::s.homeBeans) {
             int d = Store::daysOffRoast();
             if(d >= 0) snprintf(b, sizeof(b), "%.16s  %dd off roast", bg->name, d);
             else snprintf(b, sizeof(b), "%.24s", bg->name);
@@ -1113,8 +1315,10 @@ namespace {
             spr.drawString(b, 10, 152, 2);
         }
         // buttons: manual start, cooling flush
-        button(R_START, "Start", p.button, p.fg);
-        button(R_COOL, "Cool", p.button, p.fg);
+        if(Store::s.homeButtons) {
+            button(R_START, "Start", p.button, p.fg);
+            button(R_COOL, "Cool", p.button, p.fg);
+        }
         // warnings (one line)
         spr.setTextDatum(TL_DATUM);
         b[0] = 0;
@@ -1128,7 +1332,8 @@ namespace {
         }
         // status line
         spr.setTextDatum(BL_DATUM);
-        if(!Imu::present()) {
+        if(!Store::s.homeStatus && Imu::present()) {
+        } else if(!Imu::present()) {
             spr.setTextColor(p.red, p.bg);
             strcpy(b, "No vibration sensor (check GY-521 on CN1)");
             spr.drawString(b, 10, CONTENT_H - 2, 2);
@@ -1299,10 +1504,85 @@ namespace {
         spr.drawString(b, 8, CONTENT_H - 2, 2);
     }
 
-    Rect R_HOTSPOT = {40, 150, 240, 44};
+    Rect R_HOTSPOT = {8, 150, 200, 46};
+
+    // ---------- QR codes (join the hotspot / open the web page) ----------
+    uint8_t qrMod[57 * 57];          // up to QR version 10
+    int qrN = 0;
+    String qrText;
+
+    void qrCopy(esp_qrcode_handle_t q) {
+        qrN = min(57, esp_qrcode_get_size(q));
+        for(int y = 0; y < qrN; y++)
+            for(int x = 0; x < qrN; x++) qrMod[y * qrN + x] = esp_qrcode_get_module(q, x, y) ? 1 : 0;
+    }
+
+    // draws a QR code of text, as large as fits in size x size (white quiet zone included)
+    void drawQr(const String& text, int x, int y, int size) {
+        if(text != qrText) {
+            qrText = text;
+            qrN = 0;
+            esp_qrcode_config_t cfg = {qrCopy, 10, ESP_QRCODE_ECC_LOW};
+            esp_qrcode_generate(&cfg, text.c_str());
+        }
+        if(!qrN) return;
+        int m = size / (qrN + 4);
+        if(m < 1) m = 1;
+        int full = m * (qrN + 4);
+        spr.fillRect(x, y, full, full, TFT_WHITE);
+        for(int yy = 0; yy < qrN; yy++)
+            for(int xx = 0; xx < qrN; xx++)
+                if(qrMod[yy * qrN + xx]) spr.fillRect(x + (xx + 2) * m, y + (yy + 2) * m, m, m, TFT_BLACK);
+    }
+
+    // Wi-Fi join code for phones: WIFI:T:WPA;S:<ssid>;P:<pass>;;
+    String wifiQrText() {
+        auto esc = [](const String& v) {
+            String o;
+            for(char ch : v) { if(strchr("\\;,:\"", ch)) o += '\\'; o += ch; }
+            return o;
+        };
+        return "WIFI:T:WPA;S:" + esc(Store::apSsid()) + ";P:" + esc(String(Store::s.apPass)) + ";;";
+    }
+
+    String webQrText() {
+        if(Net::apMode()) return "http://192.168.4.1/";
+        return "http://" + Net::ip() + "/";
+    }
+
+    bool qrShow = false;
+    int qrWhich = 0;                 // 0 join hotspot, 1 web page
+    Rect R_QR = {216, 150, 100, 46};
+
+    void drawWifiQr(const Palette& p) {
+        bool canWeb = Net::apMode() || Net::connected();
+        if(!Net::apMode()) qrWhich = 1;
+        if(!canWeb) { qrShow = false; return; }
+        drawQr(qrWhich == 0 ? wifiQrText() : webQrText(), 8, 34, 168);
+        spr.setTextDatum(TL_DATUM);
+        spr.setTextColor(p.fg, p.bg);
+        int y = 40;
+        if(qrWhich == 0) {
+            spr.drawString("1. Scan to join", 186, y, 2); y += 18;
+            spr.setTextColor(p.dim, p.bg);
+            spr.drawString(Store::apSsid(), 186, y, 2); y += 18;
+            spr.drawString(String("pw ") + Store::s.apPass, 186, y, 2); y += 26;
+            spr.setTextColor(p.fg, p.bg);
+            spr.drawString("Tap the code for", 186, y, 2); y += 18;
+            spr.drawString("step 2: web page", 186, y, 2);
+        } else {
+            spr.drawString("Scan to open", 186, y, 2); y += 18;
+            spr.drawString("the web page", 186, y, 2); y += 22;
+            spr.setTextColor(p.dim, p.bg);
+            spr.drawString(webQrText().substring(7), 186, y, 1); y += 14;
+            if(Net::apMode()) spr.drawString("(after joining the hotspot)", 186, y, 1);
+        }
+        button(R_QR, "Back", p.button, p.fg);
+    }
 
     void drawWifi(const Palette& p) {
         drawHeader("Wi-Fi", p);
+        if(qrShow) { drawWifiQr(p); if(qrShow) return; }
         int y = 38;
         spr.setTextDatum(TL_DATUM);
         auto line = [&](const String& s, uint16_t c, int font) {
@@ -1316,12 +1596,14 @@ namespace {
             line(String("password  ") + Store::s.apPass, p.fg, 2);
             line("then open  http://192.168.4.1", p.fg, 2);
             line("and pick your home Wi-Fi.", p.dim, 2);
+            button(R_QR, "QR code", p.accent, p.ink);
         } else if(Net::connected()) {
             line("Connected", p.green, 4);
             line(Net::ssid(), p.fg, 2);
             line("Open in a browser:", p.dim, 2);
             line("http://" + Net::ip() + "   or   http://" + Store::hostName() + ".local", p.fg, 2);
             button(R_HOTSPOT, "Start setup hotspot", p.button, p.fg);
+            button(R_QR, "QR code", p.accent, p.ink);
         } else {
             line(Store::wifiSsid().length() ? "Connecting..." : "Not set up", p.orange, 4);
             if(Store::wifiSsid().length()) line(Store::wifiSsid(), p.fg, 2);
@@ -1346,10 +1628,14 @@ namespace {
             spr.fillRoundRect(0, y, 264, SET_ROW - 3, 5, p.track);
             spr.setTextDatum(ML_DATUM);
             spr.setTextColor(it.type == T_ACTION ? p.accent : p.fg, p.track);
-            spr.drawString(it.name, 8, y + SET_ROW / 2 - 1, 2);
+            int nf = Store::s.bigText ? 4 : 2;
+            String val = itemText(it);
+            int vf = nf;
+            if(spr.textWidth(it.name, nf) + spr.textWidth(val, vf) > 240) vf = 2;
+            spr.drawString(it.name, 8, y + SET_ROW / 2 - 1, nf);
             spr.setTextDatum(MR_DATUM);
-            spr.setTextColor(p.dim, p.track);
-            spr.drawString(itemText(it), 256, y + SET_ROW / 2 - 1, 2);
+            spr.setTextColor(Store::s.bigText ? p.fg : p.dim, p.track);
+            spr.drawString(val, 256, y + SET_ROW / 2 - 1, vf);
         }
         arrowUp(R_SET_UP, p.button, menuTop > 0 ? p.fg : p.dim);
         arrowDown(R_SET_DN, p.button, menuTop + SET_ROWS < nVisible() ? p.fg : p.dim);
@@ -1519,6 +1805,227 @@ namespace {
         spr.drawString("Don't unplug", W / 2, H / 2 + 40, 2);
     }
 
+    // ---------- idle screen (clock or logo) ----------
+    bool shotScreen();
+    void startTouchCal();
+    void drawLogo(int ox, int oy, int size, uint16_t bg);
+    bool idleActive() {
+        if(!Store::s.idleMode || mode != M_PAGE || shotScreen() || Net::updating() || page == SETUP) return false;
+        return millis() - lastWake > (uint32_t)Store::s.idleMin * 60000UL;
+    }
+
+    void drawIdle(const Palette& p) {
+        char b[32];
+        bool tv = Net::timeValid();
+        struct tm t;
+        if(tv) { time_t now = time(nullptr); localtime_r(&now, &t); }
+        spr.setTextDatum(MC_DATUM);
+        if(Store::s.idleMode == 2) {
+            drawLogo((W - 170) / 2, 8, 170, p.bg);
+            if(tv) {
+                strftime(b, sizeof(b), "%H:%M", &t);
+                spr.setTextColor(p.dim, p.bg);
+                spr.drawString(b, W / 2, 206, 4);
+            }
+            return;
+        }
+        if(tv) strftime(b, sizeof(b), "%H:%M", &t); else strcpy(b, "--:--");
+        spr.setTextColor(p.fg, p.bg);
+        spr.setTextSize(2);
+        spr.drawString(b, W / 2, 96, 7);
+        spr.setTextSize(1);
+        spr.setTextColor(p.dim, p.bg);
+        if(tv) { strftime(b, sizeof(b), "%A %d %B", &t); spr.drawString(b, W / 2, 168, 4); }
+        ShotRecord last;
+        if(lastRealShot(last)) {
+            long ago = lastShotAgo(last);
+            snprintf(b, sizeof(b), "last shot %.1f s  %s", last.durationDs / 10.0f, ago >= 0 ? fmtAgo(ago).c_str() : "");
+            spr.drawString(b, W / 2, 204, 2);
+        }
+        if(Store::s.warmupMin && Ui::warmupLeftS() == 0) {
+            spr.setTextColor(p.green, p.bg);
+            spr.drawString("READY", W / 2, 226, 2);
+        }
+    }
+
+    // ---------- wipe-down lock ----------
+    uint32_t lockUntil = 0;
+    void startLock() {
+        lockUntil = millis() + (uint32_t)Store::s.wipeLockS * 1000;
+        mode = M_LOCK;
+        Extras::beep(Extras::B_CLICK);
+    }
+
+    void drawLock(const Palette& p) {
+        int left = max(0, (int)((int32_t)(lockUntil - millis()) / 1000) + 1);
+        spr.setTextDatum(MC_DATUM);
+        spr.setTextColor(p.accent, p.bg);
+        spr.drawString("Screen locked", W / 2, 60, 4);
+        spr.setTextColor(p.fg, p.bg);
+        spr.setTextSize(2);
+        spr.drawNumber(left, W / 2, 128, 7);
+        spr.setTextSize(1);
+        spr.setTextColor(p.dim, p.bg);
+        spr.drawString("Wipe away: touch is off until the count ends", W / 2, 200, 2);
+    }
+
+    // ---------- undo a delete ----------
+    uint32_t undoUntil = 0;
+    Rect R_UNDO = {40, 84, 240, 56};
+    void startUndo() { undoUntil = millis() + 5000; toastUntil = 0; }
+    bool undoVisible() { return undoUntil && (int32_t)(millis() - undoUntil) < 0 && Shot::canUndo(); }
+
+    void drawUndo(const Palette& p) {
+        if(!undoVisible()) return;
+        spr.fillRoundRect(R_UNDO.x, R_UNDO.y, R_UNDO.w, R_UNDO.h, 8, p.accent);
+        spr.setTextDatum(MC_DATUM);
+        spr.setTextColor(p.ink, p.accent);
+        int left = (int)((int32_t)(undoUntil - millis()) / 1000) + 1;
+        char b[32];
+        snprintf(b, sizeof(b), "Deleted. Tap to undo (%d)", left);
+        spr.drawString(b, W / 2, R_UNDO.y + R_UNDO.h / 2 + 1, 2);
+    }
+
+    // ---------- first-run walkthrough ----------
+    int wizStep = 0;
+    bool wizActive = false;
+    uint32_t wizSeq = 0;
+    float wizLevel = 0, wizPeak = 0;
+    Rect W_B1 = {8, 150, 100, 46}, W_B2 = {112, 150, 96, 46}, W_B3 = {212, 150, 104, 46};
+    Rect W_SKIP = {236, 2, 80, 28};
+    const int WIZ_STEPS = 5;
+
+    void startWizard() { wizStep = 0; wizActive = true; wizPeak = 0; mode = M_WIZ; }
+    void endWizard() {
+        wizActive = false;
+        Store::s.firstRunDone = 1;
+        Store::save();
+        mode = M_PAGE;
+        page = HOME;
+    }
+
+    void wizardStep() {
+        VibWindow w;
+        if(Imu::latest(w, wizSeq)) {
+            wizLevel = w.level;
+            wizPeak = max(wizPeak * 0.98f, w.level);
+        }
+    }
+
+    void drawWizard(const Palette& p) {
+        static const char* TITLES[] = {"Screen colours", "Touch", "Machine", "Vibration sensor", "Wi-Fi"};
+        char b[48];
+        snprintf(b, sizeof(b), "%d/%d %s", wizStep + 1, WIZ_STEPS, TITLES[wizStep]);
+        spr.setTextDatum(TL_DATUM);
+        spr.setTextColor(p.accent, p.bg);
+        spr.drawString(b, 8, 6, 4);
+        button(W_SKIP, "Skip all", p.track, p.dim);
+        spr.setTextColor(p.fg, p.bg);
+        int y = 44;
+        auto line = [&](const char* t) { spr.setTextColor(p.fg, p.bg); spr.drawString(t, 8, y, 2); y += 18; };
+        switch(wizStep) {
+            case 0: {
+                line("Do these say what colour they are?");
+                const char* nm[3] = {"Red", "Green", "Blue"};
+                uint16_t cc[3] = {rgb(255, 0, 0), rgb(0, 255, 0), rgb(0, 0, 255)};
+                for(int i = 0; i < 3; i++) {
+                    spr.fillRoundRect(8 + i * 104, 70, 96, 60, 6, cc[i]);
+                    spr.setTextDatum(MC_DATUM);
+                    spr.setTextColor(i == 1 ? TFT_BLACK : TFT_WHITE, cc[i]);
+                    spr.drawString(nm[i], 56 + i * 104, 100, 4);
+                }
+                spr.setTextDatum(TL_DATUM);
+                snprintf(b, sizeof(b), "Panel: %s", PANEL_NAMES[Store::s.panel]);
+                button(W_B1, b, p.button, p.fg, 1);
+                button(W_B2, "Swap R/B", p.button, p.fg);
+                button(W_B3, "Yes, next", p.accent, p.ink);
+                break;
+            }
+            case 1:
+                line("Did your taps land where you pressed?");
+                line("If buttons react in the wrong place,");
+                line("calibrate: tap three crosses with a");
+                line("fingernail.");
+                button(W_B1, "Calibrate", p.button, p.fg);
+                button(W_B3, "Works, next", p.accent, p.ink);
+                break;
+            case 2:
+                line("Which machine is this timer on?");
+                line("Each one keeps its own calibration.");
+                button(W_B1, Store::s.prof[0].name, Store::s.profile == 0 ? p.accent : p.button, Store::s.profile == 0 ? p.ink : p.fg);
+                button(W_B2, Store::s.prof[1].name, Store::s.profile == 1 ? p.accent : p.button, Store::s.profile == 1 ? p.ink : p.fg);
+                button(W_B3, "Next", p.accent, p.ink);
+                break;
+            case 3: {
+                if(!Imu::present()) {
+                    spr.setTextColor(p.red, p.bg);
+                    spr.drawString("No GY-521 found on CN1.", 8, y, 2); y += 18;
+                    line("Check the 4 wires, then restart.");
+                } else {
+                    line("Flush the group for a few seconds:");
+                    line("the bar should jump when the pump runs.");
+                    float top = max(Store::s.vibThresh * 4, 0.2f);
+                    spr.drawRect(8, 92, 304, 22, p.dim);
+                    spr.fillRect(9, 93, (int)(302 * constrain(wizLevel / top, 0.0f, 1.0f)), 20, wizLevel >= Store::s.vibThresh ? p.green : p.accent);
+                    int px = 9 + (int)(302 * constrain(wizPeak / top, 0.0f, 1.0f));
+                    spr.drawFastVLine(min(px, 310), 92, 22, p.orange);
+                    int tx = 9 + (int)(302 * constrain(Store::s.vibThresh / top, 0.0f, 1.0f));
+                    spr.drawFastVLine(tx, 88, 30, p.fg);
+                    snprintf(b, sizeof(b), "now %.2f   start level %.2f", wizLevel, Store::s.vibThresh);
+                    spr.setTextColor(p.dim, p.bg);
+                    spr.drawString(b, 8, 122, 2);
+                }
+                button(W_B1, "Calibrate", p.button, p.fg);
+                button(W_B3, "Next", p.accent, p.ink);
+                break;
+            }
+            case 4:
+                if(Net::connected()) {
+                    line("Connected to your Wi-Fi.");
+                    snprintf(b, sizeof(b), "Web page: %s.local", Store::hostName().c_str());
+                    line(b);
+                } else if(Net::apMode()) {
+                    drawQr(wifiQrText(), 8, 40, 108);
+                    spr.setTextColor(p.fg, p.bg);
+                    spr.drawString("Scan to join, then", 124, 44, 2);
+                    spr.drawString("open 192.168.4.1", 124, 62, 2);
+                    spr.drawString("to pick your Wi-Fi.", 124, 80, 2);
+                    spr.setTextColor(p.dim, p.bg);
+                    spr.drawString(Store::apSsid(), 124, 104, 2);
+                    spr.drawString(String("pw ") + Store::s.apPass, 124, 122, 2);
+                } else {
+                    line("Optional: Wi-Fi gives you the web page,");
+                    line("history, phone alerts and Home Assistant.");
+                    button(W_B1, "Set up", p.button, p.fg);
+                }
+                button(W_B3, "Done", p.accent, p.ink);
+                break;
+        }
+    }
+
+    void handleWizardTouch(const Touch::Info& in) {
+        if(in.ev != Touch::TAP) return;
+        if(W_SKIP.hit(in.x, in.y)) { endWizard(); return; }
+        bool b1 = W_B1.hit(in.x, in.y), b2 = W_B2.hit(in.x, in.y), b3 = W_B3.hit(in.x, in.y);
+        switch(wizStep) {
+            case 0:
+                if(b1) { Store::s.panel = (Store::s.panel + 1) % NUM_PANELS; setupPanel(); Store::save(); }
+                else if(b2) { Store::s.swapRB ^= 1; setupPanel(); Store::save(); }
+                break;
+            case 1: if(b1) { startTouchCal(); return; } break;
+            case 2:
+                if(b1 || b2) { Store::switchProfile(b1 ? 0 : 1); refreshPresetItems(); Store::save(); }
+                break;
+            case 3: if(b1 && Imu::present()) { calibStart(); return; } break;
+            case 4: if(b1 && !Net::connected() && !Net::apMode()) Net::startSetupHotspot(); break;
+        }
+        if(b3) {
+            if(wizStep + 1 >= WIZ_STEPS) endWizard();
+            else { wizStep++; wizPeak = 0; }
+            Extras::beep(Extras::B_CLICK);
+        }
+    }
+
     bool shotScreen() {
         Shot::State s = Shot::state();
         return mode == M_PAGE && (s == Shot::RUNNING || s == Shot::ARMING || s == Shot::RESULT);
@@ -1530,6 +2037,10 @@ namespace {
         spr.fillSprite(p.bg);
         if(Net::updating()) drawUpdating(p);
         else if(mode == M_TOUCHCAL) drawTouchCal(p);
+        else if(mode == M_WIZ) drawWizard(p);
+        else if(mode == M_LOCK && Shot::state() != Shot::RUNNING && Shot::state() != Shot::ARMING) drawLock(p);
+        else if(mode == M_LOCK) drawShot(p);
+        else if(idleActive()) drawIdle(p);
         else if(mode == M_CALIB) drawCalib(p);
         else if(mode == M_METER) drawMeter(p);
         else if(mode == M_COOL) drawCool(p);
@@ -1557,14 +2068,11 @@ namespace {
             drawTabs(p);
         }
         drawToast(p);
+        drawUndo(p);
         spr.pushSprite(0, 0);
     }
 
-    void splash() {
-        if(!sprOk) return;
-        spr.fillSprite(TFT_BLACK);
-        const int size = 200;
-        int ox = (W - size) / 2, oy = 6;
+    void drawLogo(int ox, int oy, int size, uint16_t bg) {
         for(int y = 0; y < size; y++) {
             int sy = y * LOGO_SIZE / size;
             for(int x = 0; x < size; x++) {
@@ -1578,6 +2086,12 @@ namespace {
                 }
             }
         }
+    }
+
+    void splash() {
+        if(!sprOk) return;
+        spr.fillSprite(TFT_BLACK);
+        drawLogo((W - 200) / 2, 6, 200, TFT_BLACK);
         spr.setTextDatum(BC_DATUM);
         spr.setTextColor(rgb(130, 130, 130), TFT_BLACK);
         spr.drawString("fw " FW_VERSION "   hold screen = touch calibration", W / 2, H - 4, 2);
@@ -1652,6 +2166,8 @@ namespace {
             case A_BEEP: Extras::testBeep(); break;
             case A_METER: meterN = 0; meterPeak = 0; meterQuiet = 1e9; mode = M_METER; break;
             case A_CLEARDRIFT: Shot::clearDrift(); Store::save(); showToast("Drift reset"); break;
+            case A_LOCK: leaveSetup(); startLock(); break;
+            case A_WIZARD: leaveSetup(); startWizard(); break;
             case A_RESTART:
                 leaveSetup();
                 ESP.restart();
@@ -1811,7 +2327,7 @@ namespace {
             if(confirmDelete == idx && (int32_t)(millis() - confirmUntil) < 0) {
                 Shot::remove(idx);
                 confirmDelete = -1;
-                showToast("Deleted", 1200);
+                startUndo();
                 if(!live) mode = M_PAGE;
             } else {
                 confirmDelete = idx;
@@ -1834,8 +2350,13 @@ namespace {
         Shot::State s = Shot::state();
         if(s == Shot::RESULT) { handleDetailTouch(in, true); return; }
         if(s == Shot::RUNNING || s == Shot::ARMING) {
+            if(Store::s.shotFace == 2) {               // minimal: hold = stop, tap = first drip
+                if(in.ev == Touch::LONG) { Shot::manualStop(); Extras::beep(Extras::B_CLICK); }
+                else if(in.ev == Touch::TAP && Shot::dripS() == 0) { Shot::markDrip(); Extras::beep(Extras::B_CLICK); }
+                return;
+            }
             if(in.ev != Touch::TAP) return;
-            const Rect& stop = Store::s.digitSize ? R_STOP_BIG : R_STOP;
+            const Rect& stop = (Store::s.digitSize && Store::s.shotFace == 0) ? R_STOP_BIG : R_STOP;
             if(stop.hit(in.x, in.y)) {
                 Shot::manualStop();
                 Extras::beep(Extras::B_CLICK);
@@ -1850,15 +2371,21 @@ namespace {
             gotoPage((Page)min(NUM_PAGES - 1, in.x / (W / NUM_PAGES)));
             return;
         }
+        if(in.ev == Touch::SWIPE) {                 // swipe left = next tab, right = previous
+            int dir = in.dy < 0 ? 1 : -1;
+            gotoPage((Page)((page + NUM_PAGES + dir) % NUM_PAGES));
+            return;
+        }
         if(page == SETUP) setupActivity = millis();
 
         switch(page) {
             case HOME:
+                if(in.ev == Touch::LONG) { startLock(); break; }
                 if(in.ev != Touch::TAP) break;
-                if(R_START.hit(in.x, in.y)) {
+                if(Store::s.homeButtons && R_START.hit(in.x, in.y)) {
                     Shot::manualStart();
                     Extras::beep(Extras::B_START);
-                } else if(R_COOL.hit(in.x, in.y)) {
+                } else if(Store::s.homeButtons && R_COOL.hit(in.x, in.y)) {
                     coolStart = coolDone = 0;
                     mode = M_COOL;
                 } else if(R_RECIPE.hit(in.x, in.y)) {
@@ -1893,7 +2420,7 @@ namespace {
                         if(confirmDelete == histSel && (int32_t)(millis() - confirmUntil) < 0) {
                             Shot::remove(histSel);
                             confirmDelete = -1;
-                            showToast("Deleted", 1200);
+                            startUndo();
                         } else {
                             confirmDelete = histSel;
                             confirmUntil = millis() + 3000;
@@ -1923,6 +2450,15 @@ namespace {
                 }
                 break;
             case WIFI:
+                if(in.ev == Touch::TAP && qrShow) {
+                    if(R_QR.hit(in.x, in.y)) qrShow = false;
+                    else if(in.x < 190 && Net::apMode()) qrWhich ^= 1;
+                    break;
+                }
+                if(in.ev == Touch::TAP && R_QR.hit(in.x, in.y) && (Net::apMode() || Net::connected())) {
+                    qrShow = true; qrWhich = Net::apMode() ? 0 : 1;
+                    break;
+                }
                 if(in.ev == Touch::TAP && !Net::apMode() && R_HOTSPOT.hit(in.x, in.y)) {
                     Net::startSetupHotspot();
                 }
@@ -1982,6 +2518,7 @@ void begin() {
         holdCal = millis() - t0 >= 1500;
     }
     setBacklight(Store::s.brightness);
+    if(!Store::s.firstRunDone) startWizard();
     if(holdCal) startTouchCal();
 }
 
@@ -1999,6 +2536,15 @@ void loop() {
         swallowTouch = true;
         in.ev = Touch::NONE;
     }
+    if(input && idleActive()) {                      // a touch on the idle screen only wakes it
+        swallowTouch = true;
+        in.ev = Touch::NONE;
+    }
+    if(in.ev == Touch::TAP && undoVisible() && R_UNDO.hit(in.x, in.y)) {
+        if(Shot::undoRemove()) { showToast("Restored", 1200); Extras::beep(Extras::B_CLICK); }
+        undoUntil = 0;
+        in.ev = Touch::NONE;
+    }
     if(input || Touch::down()) lastWake = millis();
     if(Shot::pumpActive()) lastWake = millis();
 
@@ -2010,8 +2556,12 @@ void loop() {
         case M_COOL: handleOtherModes(in); coolStep(); break;
         case M_BF: handleOtherModes(in); bfStep(); break;
         case M_DETAIL: handleOtherModes(in); break;
+        case M_WIZ: handleWizardTouch(in); wizardStep(); break;
+        case M_LOCK: if((int32_t)(millis() - lockUntil) >= 0) { mode = M_PAGE; Extras::beep(Extras::B_CLICK); } break;
         default: handlePageTouch(in); break;
     }
+    // back to the walkthrough after its touch or sensor calibration
+    if(wizActive && mode == M_PAGE) mode = M_WIZ;
 
     // settings save themselves after a minute without touching
     if(page == SETUP && setupDirty && mode != M_CALIB && mode != M_TOUCHCAL &&
@@ -2033,6 +2583,8 @@ void loop() {
         Extras::beep(Extras::B_START);
         targetBeeped = false;
         preBeeped = false;
+        flashUntil = 0;
+        loadBest();
         // the timer takes over the screen (not during the guides)
         if(mode == M_EDIT || mode == M_DETAIL || mode == M_METER) { mode = M_PAGE; editExtra = nullptr; editRecord = -1; }
     }
@@ -2045,6 +2597,7 @@ void loop() {
        Shot::elapsedS() >= Store::preset().targetS) {
         targetBeeped = true;
         Extras::beep(Extras::B_TARGET);
+        if(Store::s.targetFlash) flashUntil = millis() + 2000;
     }
     if(s == Shot::RESULT && prevState == Shot::RUNNING && !Shot::lastWasFlush()) Extras::beep(Extras::B_END);
     prevState = s;
@@ -2066,6 +2619,7 @@ void loop() {
 
     static uint32_t lastFrame = 0;
     uint32_t frameMs = (s == Shot::RUNNING || s == Shot::ARMING || mode == M_EDIT || mode == M_METER) ? 60 : 120;
+    if(idleActive()) frameMs = 1000;
     if(Shot::takeSensorLost()) {
         showToast("Sensor lost - check CN1", 4000);
         Extras::beep(Extras::B_ERROR);
@@ -2076,7 +2630,7 @@ void loop() {
     }
 }
 
-bool calibrating() { return mode == M_CALIB || mode == M_BF; }
+bool calibrating() { return mode == M_CALIB || mode == M_BF || mode == M_WIZ; }
 bool asleep() { return isAsleep; }
 bool nightTime() { return isNight(); }
 
@@ -2109,5 +2663,8 @@ void renderNow() {
     setBacklight(Store::s.brightness);
     render();
 }
+
+int themeCount() { return NUM_THEMES; }
+const char* themeName(int i) { return i >= 0 && i < NUM_THEMES ? THEMES[i].name : ""; }
 
 }

@@ -117,6 +117,21 @@ struct Settings {
     char mqttUser[24];
     char mqttPass[32];
     uint8_t sdLog;           // also log to the microSD card when one is fitted
+    // ---- added in cyd-r7 ----
+    uint8_t shotFace;        // 0 ring, 1 E61 gauge, 2 minimal (seconds only)
+    uint8_t targetFlash;     // flash the whole screen when the target is reached
+    uint8_t showLast;        // last shot's time in small digits while brewing
+    uint8_t showBest;        // best shot's graph behind the live one
+    uint8_t firstRunDone;    // walkthrough finished or skipped
+    uint8_t homeClock;       // Home screen parts on/off
+    uint8_t homeLast;
+    uint8_t homeBeans;
+    uint8_t homeButtons;
+    uint8_t homeStatus;
+    uint8_t bigText;         // high contrast, large text
+    uint8_t idleMode;        // 0 off, 1 big clock, 2 logo
+    uint8_t idleMin;         // minutes without touch or pump before the idle screen
+    uint8_t wipeLockS;       // screen lock length for wiping down
 };
 
 struct Counters {
