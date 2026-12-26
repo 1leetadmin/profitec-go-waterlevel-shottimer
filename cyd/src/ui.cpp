@@ -13,6 +13,8 @@
 #include <TFT_eSPI.h>
 #include <time.h>
 #include <qrcode.h>
+#include <LittleFS.h>
+#include <Preferences.h>
 #include "../../include/logo.h"
 
 namespace {
@@ -56,9 +58,93 @@ namespace {
         {"VBM",     RGB(10,14,26), RGB(246,236,216), RGB(160,150,135), RGB(205,127,50), RGB(120,200,90), RGB(230,160,60), RGB(220,70,50), RGB(36,40,56), RGB(56,52,62), RGB(10,14,26), 0},
         {"Machine", 0,0,0,0,0,0,0,0,0,0, 0},   // Rocket or VBM, whichever machine this timer is set to
     };
-    const int NUM_THEMES = sizeof(THEMES) / sizeof(THEMES[0]);
-    const int THEME_MACHINE = NUM_THEMES - 1;
-    const char* THEME_NAMES[NUM_THEMES];
+    const int NUM_BUILTIN = sizeof(THEMES) / sizeof(THEMES[0]);
+    const int THEME_MACHINE = NUM_BUILTIN - 1;
+    // Extra themes from /themes.json (uploaded on the web page, no firmware
+    // update needed). They come after the built-in ones, so saved choices of
+    // built-in themes never move.
+    const int MAX_EXTRA = 40;
+    struct ExtraTheme { char name[16]; ThemeDef d; };
+    ExtraTheme extra[MAX_EXTRA];
+    int numExtra = 0;
+    int NUM_THEMES = NUM_BUILTIN;
+    const char* THEME_NAMES[NUM_BUILTIN + MAX_EXTRA];
+
+    const ThemeDef& themeDef(int i) {
+        if(i >= NUM_BUILTIN && i < NUM_BUILTIN + numExtra) return extra[i - NUM_BUILTIN].d;
+        return THEMES[i < NUM_BUILTIN ? i : 1];
+    }
+
+    // tiny reader for the themes file: [{"name":"Brass","bg":"#101010",...,"flags":0}, ...]
+    bool jsonField(const String& obj, const char* key, String& out) {
+        String k = String("\"") + key + "\"";
+        int i = obj.indexOf(k);
+        if(i < 0) return false;
+        i = obj.indexOf(':', i + k.length());
+        if(i < 0) return false;
+        i++;
+        while(i < (int)obj.length() && obj[i] == ' ') i++;
+        bool q = i < (int)obj.length() && obj[i] == '"';
+        if(q) i++;
+        int e = i;
+        while(e < (int)obj.length() && (q ? obj[e] != '"' : (obj[e] != ',' && obj[e] != '}'))) e++;
+        out = obj.substring(i, e);
+        out.trim();
+        return true;
+    }
+
+    bool parseColour(const String& v, uint32_t& c) {
+        String h = v;
+        if(h.startsWith("#")) h = h.substring(1);
+        if(h.length() != 6) return false;
+        for(char ch : h) if(!isxdigit((unsigned char)ch)) return false;
+        c = strtoul(h.c_str(), nullptr, 16);
+        return true;
+    }
+
+    // parses a themes file; with apply = false it only checks it. Returns the
+    // number of themes, or -1 with why set.
+    int parseThemes(const String& txt, bool apply, String& why) {
+        static const char* KEYS[10] = {"bg", "fg", "dim", "accent", "green", "orange", "red", "track", "button", "ink"};
+        int n = 0, pos = 0;
+        ExtraTheme tmp;
+        while(true) {
+            int a = txt.indexOf('{', pos);
+            if(a < 0) break;
+            int b = txt.indexOf('}', a);
+            if(b < 0) { why = "a { has no closing }"; return -1; }
+            String obj = txt.substring(a, b + 1);
+            pos = b + 1;
+            if(n >= MAX_EXTRA) { why = "more than 40 themes"; return -1; }
+            String v;
+            if(!jsonField(obj, "name", v) || !v.length()) { why = "theme " + String(n + 1) + " has no name"; return -1; }
+            memset(&tmp, 0, sizeof(tmp));
+            strlcpy(tmp.name, v.c_str(), sizeof(tmp.name));
+            uint32_t* dst[10] = {&tmp.d.bg, &tmp.d.fg, &tmp.d.dim, &tmp.d.accent, &tmp.d.green, &tmp.d.orange, &tmp.d.red, &tmp.d.track, &tmp.d.button, &tmp.d.ink};
+            for(int k = 0; k < 10; k++) {
+                if(!jsonField(obj, KEYS[k], v) || !parseColour(v, *dst[k])) {
+                    why = String(tmp.name) + ": \"" + KEYS[k] + "\" needs a colour like \"#1A2B3C\"";
+                    return -1;
+                }
+            }
+            if(jsonField(obj, "flags", v)) tmp.d.flags = (uint8_t)constrain(v.toInt(), 0, 3);
+            if(apply) { extra[n] = tmp; extra[n].d.name = extra[n].name; }
+            n++;
+        }
+        if(apply) { numExtra = n; NUM_THEMES = NUM_BUILTIN + n; }
+        return n;
+    }
+
+    void loadThemeFile() {
+        numExtra = 0; NUM_THEMES = NUM_BUILTIN;
+        File f = LittleFS.open("/themes.json", "r");
+        if(!f) return;
+        String txt = f.readString();
+        f.close();
+        String why;
+        if(parseThemes(txt, true, why) < 0) { numExtra = 0; NUM_THEMES = NUM_BUILTIN; Serial.println("themes.json: " + why); }
+        if(Store::s.theme >= NUM_THEMES) Store::s.theme = 1;
+    }
 
     uint16_t c16(uint32_t c) { return rgb(c >> 16, (c >> 8) & 0xFF, c & 0xFF); }
 
@@ -69,7 +155,7 @@ namespace {
     }
 
     Palette pal() {
-        const ThemeDef& d = THEMES[themeIndex()];
+        const ThemeDef& d = themeDef(themeIndex());
         Palette p;
         p.bg = c16(d.bg); p.fg = c16(d.fg); p.dim = c16(d.dim); p.accent = c16(d.accent);
         p.green = c16(d.green); p.orange = c16(d.orange); p.red = c16(d.red);
@@ -304,7 +390,7 @@ namespace {
         {"Target time", T_U8, nullptr, 10, 60, 1, nullptr, 0, A_NONE, " s"},
         {"Bean bag", T_ENUM, &uiBag, 0, NUM_BAGS, 1, bagNames, NUM_BAGS + 1, A_NONE, ""},
         {"Shot face", T_ENUM, &Store::s.shotFace, 0, 2, 1, FACE_NAMES, 3, A_NONE, ""},
-        {"Theme", T_ENUM, &Store::s.theme, 0, NUM_THEMES - 1, 1, THEME_NAMES, NUM_THEMES, A_NONE, ""},
+        {"Theme", T_ENUM, &Store::s.theme, 0, (float)(NUM_BUILTIN - 1), 1, THEME_NAMES, NUM_BUILTIN, A_NONE, ""},
         {"Huge digits", T_ENUM, &Store::s.digitSize, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"Count down", T_ENUM, &Store::s.countdown, 0, 1, 1, OFFON, 2, A_NONE, ""},
         {"Beep before", T_U8, &Store::s.preBeepS, 0, 10, 1, nullptr, 0, A_NONE, " s"},
@@ -392,7 +478,11 @@ namespace {
             IDX_GREEN = itemIndex("Green until");
             IDX_ORANGE = itemIndex("Orange until");
         }
-        for(int i = 0; i < NUM_THEMES; i++) THEME_NAMES[i] = THEMES[i].name;
+        for(int i = 0; i < NUM_THEMES; i++) THEME_NAMES[i] = themeDef(i).name;
+        {
+            int ti = itemIndex("Theme");
+            if(ti >= 0) { items[ti].maxV = NUM_THEMES - 1; items[ti].nLabels = NUM_THEMES; }
+        }
         for(int i = 0; i < NUM_PRESETS; i++) presetNames[i] = Store::s.presets[i].name;
         for(int i = 0; i < NUM_PROFILES; i++) profileNames[i] = Store::s.prof[i].name;
         uiProfile = Store::s.profile;
@@ -1805,6 +1895,106 @@ namespace {
         spr.drawString("Don't unplug", W / 2, H / 2 + 40, 2);
     }
 
+    // ---------- screen check: a new panel / colour / rotation setting must be
+    // confirmed with a tap, or it goes back by itself after 15 s ----------
+    struct ScreenCfg { uint8_t panel, invert, swapRB, rotation; };
+    ScreenCfg goodScreen;            // last setting that was confirmed (or booted fine)
+    uint32_t checkUntil = 0;
+    Rect R_CHK_KEEP = {24, 140, 132, 56}, R_CHK_UNDO = {164, 140, 132, 56};
+    char rescueMsg[64] = "";
+    uint32_t rescueUntil = 0;
+
+    ScreenCfg curScreen() { return {Store::s.panel, Store::s.invert, Store::s.swapRB, Store::s.rotation}; }
+    bool sameScreen(const ScreenCfg& a, const ScreenCfg& b) {
+        return a.panel == b.panel && a.invert == b.invert && a.swapRB == b.swapRB && a.rotation == b.rotation;
+    }
+    bool checking() { return checkUntil && (int32_t)(millis() - checkUntil) < 0; }
+
+    // call after any screen setting changed (Setup, web page, console)
+    void screenChanged() {
+        if(sameScreen(curScreen(), goodScreen)) { checkUntil = 0; return; }
+        checkUntil = millis() + 15000;
+        isAsleep = false;
+        lastWake = millis();
+    }
+
+    void screenKeep() {
+        goodScreen = curScreen();
+        checkUntil = 0;
+        Store::save();
+        Extras::beep(Extras::B_SAVED);
+        showToast("Screen kept", 1200);
+    }
+
+    void screenUndo() {
+        Store::s.panel = goodScreen.panel; Store::s.invert = goodScreen.invert;
+        Store::s.swapRB = goodScreen.swapRB; Store::s.rotation = goodScreen.rotation;
+        checkUntil = 0;
+        setupPanel();
+        Store::save();
+        showToast("Screen put back", 1500);
+    }
+
+    void drawScreenCheck(const Palette& p) {
+        if(!checking()) return;
+        // plain black / white so it reads on any wrong colour setting
+        spr.fillRect(8, 20, W - 16, 196, TFT_WHITE);
+        spr.drawRect(10, 22, W - 20, 192, TFT_BLACK);
+        spr.setTextDatum(MC_DATUM);
+        spr.setTextColor(TFT_BLACK, TFT_WHITE);
+        spr.drawString("Can you read this?", W / 2, 52, 4);
+        char b[48];
+        snprintf(b, sizeof(b), "Tap Keep, or it goes back in %d s", (int)((int32_t)(checkUntil - millis()) / 1000) + 1);
+        spr.drawString(b, W / 2, 86, 2);
+        spr.drawString("Red / green / blue look wrong? Undo.", W / 2, 106, 2);
+        spr.fillRoundRect(R_CHK_KEEP.x, R_CHK_KEEP.y, R_CHK_KEEP.w, R_CHK_KEEP.h, 8, TFT_BLACK);
+        spr.setTextColor(TFT_WHITE, TFT_BLACK);
+        spr.drawString("Keep", R_CHK_KEEP.x + R_CHK_KEEP.w / 2, R_CHK_KEEP.y + R_CHK_KEEP.h / 2, 4);
+        spr.drawRoundRect(R_CHK_UNDO.x, R_CHK_UNDO.y, R_CHK_UNDO.w, R_CHK_UNDO.h, 8, TFT_BLACK);
+        spr.setTextColor(TFT_BLACK, TFT_WHITE);
+        spr.drawString("Undo", R_CHK_UNDO.x + R_CHK_UNDO.w / 2, R_CHK_UNDO.y + R_CHK_UNDO.h / 2, 4);
+    }
+
+    void drawRescue(const Palette& p) {
+        if(!rescueUntil || (int32_t)(millis() - rescueUntil) >= 0) return;
+        spr.fillRect(0, 0, W, 40, TFT_WHITE);
+        spr.setTextDatum(MC_DATUM);
+        spr.setTextColor(TFT_BLACK, TFT_WHITE);
+        spr.drawString(rescueMsg, W / 2, 12, 2);
+        spr.drawString("Still wrong? Press RST 3 times quickly again.", W / 2, 29, 1);
+    }
+
+    // Screen rescue without a working screen: 3 resets (RST button or
+    // unplugging), each within 8 s of the last start, switch to the next panel
+    // type. Counted in its own flash area so it works even if the settings are odd.
+    void bootRescueCheck() {
+        Preferences rp;
+        rp.begin("e61boot", false);
+        uint8_t n = rp.getUChar("quick", 0) + 1;
+        if(n >= 3) {
+            n = 0;
+            Store::s.panel = (Store::s.panel + 1) % NUM_PANELS;
+            Store::s.invert = 0;
+            Store::s.swapRB = 0;
+            Store::save();
+            snprintf(rescueMsg, sizeof(rescueMsg), "Screen rescue: panel is now %s", PANEL_NAMES[Store::s.panel]);
+            rescueUntil = millis() + 20000;
+            Serial.println(rescueMsg);
+        }
+        rp.putUChar("quick", n);
+        rp.end();
+    }
+
+    void bootRescueClear() {
+        static bool cleared = false;
+        if(cleared || millis() < 8000) return;
+        cleared = true;
+        Preferences rp;
+        rp.begin("e61boot", false);
+        rp.putUChar("quick", 0);
+        rp.end();
+    }
+
     // ---------- idle screen (clock or logo) ----------
     bool shotScreen();
     void startTouchCal();
@@ -2009,8 +2199,8 @@ namespace {
         bool b1 = W_B1.hit(in.x, in.y), b2 = W_B2.hit(in.x, in.y), b3 = W_B3.hit(in.x, in.y);
         switch(wizStep) {
             case 0:
-                if(b1) { Store::s.panel = (Store::s.panel + 1) % NUM_PANELS; setupPanel(); Store::save(); }
-                else if(b2) { Store::s.swapRB ^= 1; setupPanel(); Store::save(); }
+                if(b1) { Store::s.panel = (Store::s.panel + 1) % NUM_PANELS; setupPanel(); screenChanged(); }
+                else if(b2) { Store::s.swapRB ^= 1; setupPanel(); screenChanged(); }
                 break;
             case 1: if(b1) { startTouchCal(); return; } break;
             case 2:
@@ -2069,6 +2259,8 @@ namespace {
         }
         drawToast(p);
         drawUndo(p);
+        drawRescue(p);
+        drawScreenCheck(p);
         spr.pushSprite(0, 0);
     }
 
@@ -2122,6 +2314,7 @@ namespace {
         if(it.ptr == &Store::s.rotation || it.ptr == &Store::s.panel ||
            it.ptr == &Store::s.invert || it.ptr == &Store::s.swapRB) {
             setupPanel();
+            screenChanged();
         }
         if(it.ptr == &Store::s.preset) refreshPresetItems();
         if(it.ptr == &Store::s.pumpHz) Imu::setPumpHz(Store::s.pumpHz);
@@ -2492,7 +2685,10 @@ void begin() {
     lastWake = millis();
     ledcAttachChannel(PIN_TFT_BL, 5000, 8, CH_BL);
     setBacklight(0);
+    bootRescueCheck();
     setupPanel();
+    goodScreen = curScreen();
+    loadThemeFile();
     refreshPresetItems();
     bool holdCal = false;
     if(Store::s.splash) {
@@ -2535,6 +2731,14 @@ void loop() {
         isAsleep = false;
         swallowTouch = true;
         in.ev = Touch::NONE;
+    }
+    bootRescueClear();
+    if(checkUntil && !checking()) screenUndo();          // not confirmed in time
+    if(checking() && in.ev != Touch::NONE) {
+        if(in.ev == Touch::TAP && R_CHK_KEEP.hit(in.x, in.y)) screenKeep();
+        else if(in.ev == Touch::TAP && R_CHK_UNDO.hit(in.x, in.y)) screenUndo();
+        in.ev = Touch::NONE;
+        lastWake = millis();
     }
     if(input && idleActive()) {                      // a touch on the idle screen only wakes it
         swallowTouch = true;
@@ -2641,6 +2845,7 @@ void wake() {
 
 void applyDisplaySettings() {
     setupPanel();
+    screenChanged();
     refreshPresetItems();
     Imu::setPumpHz(Store::s.pumpHz);
 }
@@ -2665,6 +2870,27 @@ void renderNow() {
 }
 
 int themeCount() { return NUM_THEMES; }
-const char* themeName(int i) { return i >= 0 && i < NUM_THEMES ? THEMES[i].name : ""; }
+const char* themeName(int i) { return i >= 0 && i < NUM_THEMES ? themeDef(i).name : ""; }
+
+String setThemes(const String& txt) {
+    String why;
+    int n = parseThemes(txt, false, why);
+    if(n < 0) return "Not saved: " + why;
+    File f = LittleFS.open("/themes.json", "w");
+    if(!f) return "Not saved: no room on the timer";
+    f.print(txt);
+    f.close();
+    loadThemeFile();
+    refreshPresetItems();
+    return "Saved " + String(n) + " theme" + (n == 1 ? "" : "s") + ". Pick one in Setup > Theme.";
+}
+
+String themesFile() {
+    File f = LittleFS.open("/themes.json", "r");
+    if(!f) return "[]";
+    String t = f.readString();
+    f.close();
+    return t;
+}
 
 }

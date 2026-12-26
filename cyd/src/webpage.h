@@ -182,6 +182,9 @@ button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;backgroun
   <label>Restore from a backup file</label><input type="file" id="bk" accept=".json">
   <label><input type="checkbox" id="bkSet" style="width:auto"> settings only (keep this timer's shot log)</label>
   <button class="b w" onclick="restore()">Restore</button><div id="bkmsg"></div></div>
+ <div class="card"><h3>Extra themes</h3><small>Add up to 40 screen looks without updating the firmware. Upload a themes file (.json), then pick a look in Setup &gt; Theme. Uploading replaces the extra themes; the built-in ones stay.</small>
+  <input type="file" id="thf" accept=".json"><button class="b" onclick="upThemes()">Upload themes</button>
+  <button class="b" onclick="location='/api/themes'">Download current file</button><div id="thmsg"></div></div>
  <div class="card"><div class="row"><span>Firmware</span><span id="fwv"></span></div>
   <button class="b w" onclick="post('/api/restart',{})">Restart timer</button></div>
 </section>
@@ -240,6 +243,7 @@ async function openShot(i){SI=i;const r=H[i];$("shot").style.display="block";$("
 function saveShot(){post("/api/shot",{i:SI,taste:$("sTaste").value,yield:$("sYield").value||0}).then(loadHist).catch(()=>alert("Not saved (password?)"))}
 function flipShot(){post("/api/shot",{i:SI,flush:H[SI].flush?0:1}).then(()=>{$("shot").style.display="none";loadHist()})}
 function delShot(){if(confirm("Delete this shot?"))post("/api/shot",{i:SI,delete:1}).then(()=>{$("shot").style.display="none";loadHist()})}
+function upThemes(){const f=$("thf").files[0];if(!f)return;f.text().then(t=>fetch("/api/themes",{method:"POST",headers:{"Content-Type":"application/json"},body:t})).then(async r=>{$("thmsg").textContent=await r.text();loadSettings()}).catch(()=>$("thmsg").textContent="Failed")}
 function restore(){const f=$("bk").files[0];if(!f)return;if(!confirm("Replace this timer's settings"+($("bkSet").checked?"":" and shot log")+" with the backup?"))return;
  f.text().then(t=>fetch("/api/restore"+($("bkSet").checked?"?settingsOnly=1":""),{method:"POST",headers:{"Content-Type":"application/json"},body:t}))
  .then(async r=>$("bkmsg").textContent=await r.text()).catch(()=>$("bkmsg").textContent="Failed")}

@@ -1,0 +1,8 @@
+[
+  {"name": "Brass", "bg": "#0C0A06", "fg": "#F4E7C8", "dim": "#9C8A68", "accent": "#C9A04A",
+   "green": "#7CC36A", "orange": "#E0A040", "red": "#D85040", "track": "#2E2818", "button": "#463C28", "ink": "#0C0A06", "flags": 0},
+  {"name": "Paper", "bg": "#F2EFE8", "fg": "#1C1C1C", "dim": "#707070", "accent": "#2A6FDB",
+   "green": "#1E9E4A", "orange": "#D98A00", "red": "#C8322B", "track": "#D6D1C6", "button": "#C9C3B6", "ink": "#FFFFFF", "flags": 0},
+  {"name": "Mint", "bg": "#04110D", "fg": "#E6FFF6", "dim": "#7FA89A", "accent": "#3EE6B0",
+   "green": "#3EE6B0", "orange": "#F2C14E", "red": "#FF6B6B", "track": "#123329", "button": "#1C4537", "ink": "#04110D", "flags": 1}
+]

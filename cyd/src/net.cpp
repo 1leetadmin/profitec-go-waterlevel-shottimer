@@ -669,6 +669,14 @@ namespace {
         server.send(200, "application/json", j);
     }
 
+    // extra themes (no firmware update needed): GET returns the file, POST replaces it
+    void handleThemes() {
+        if(server.method() == HTTP_GET) { server.send(200, "application/json", Ui::themesFile()); return; }
+        if(!authOk()) return;
+        String msg = Ui::setThemes(server.arg("plain"));
+        server.send(msg.startsWith("Saved") ? 200 : 400, "text/plain", msg);
+    }
+
     void handleRestore() {
         if(!authOk()) return;
         String body = server.arg("plain");
@@ -685,6 +693,8 @@ namespace {
                 // keep this timer's own touch calibration and hotspot password
                 memcpy(tmp.touchCal, Store::s.touchCal, sizeof(tmp.touchCal));
                 tmp.touchCalOk = Store::s.touchCalOk;
+                tmp.panel = Store::s.panel; tmp.invert = Store::s.invert;      // the screen setting belongs to this board
+                tmp.swapRB = Store::s.swapRB; tmp.rotation = Store::s.rotation;
                 memcpy(tmp.apPass, Store::s.apPass, sizeof(tmp.apPass));
                 Store::s = tmp;
                 Store::s.profile = min((int)Store::s.profile, NUM_PROFILES - 1);
@@ -771,6 +781,7 @@ namespace {
         server.on("/update", HTTP_POST, handleUpdateDoneAuth, handleUpdateUpload);
         server.on("/api/backup", HTTP_GET, handleBackup);
         server.on("/api/restore", HTTP_POST, handleRestore);
+        server.on("/api/themes", handleThemes);
         server.on("/api/trace", HTTP_GET, handleTrace);
         server.on("/api/shot", HTTP_POST, handleShotEdit);
         server.on("/sd-shots.csv", HTTP_GET, handleSdFile);

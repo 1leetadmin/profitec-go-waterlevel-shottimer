@@ -16,5 +16,7 @@ namespace Ui {
     uint32_t onSinceS();
     void renderNow();
     int themeCount();        // themes table (ui.cpp), for the web page
-    const char* themeName(int i);        // draw a frame now (used during wireless updates)
+    const char* themeName(int i);
+    String setThemes(const String& json);   // save + load /themes.json, returns a message
+    String themesFile();        // draw a frame now (used during wireless updates)
 }
