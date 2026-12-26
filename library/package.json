@@ -1,0 +1,24 @@
+{
+  "name": "e61-looks-library",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test/library.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "ADMIN_PASSWORD": {
+        "description": "The password for your admin page. Make up a long one (12 characters or more) and keep it in your password manager."
+      },
+      "DB": {
+        "description": "Holds the looks and the customer codes. Leave the suggested name."
+      }
+    }
+  }
+}
