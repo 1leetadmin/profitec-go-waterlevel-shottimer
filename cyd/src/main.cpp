@@ -56,8 +56,9 @@ namespace {
             Net::connected() ? Net::ip().c_str() : "", Net::apMode() ? "on" : "off");
         Serial.printf("shots: lifetime %lu, in history %d\r\n",
             (unsigned long)Store::c.lifetimeShots, Shot::historyCount());
-        Serial.printf("machine %s, host %s.local, hotspot %s / %s\r\n", Store::machineName(),
-            Store::hostName().c_str(), Store::apSsid().c_str(), Store::s.apPass);
+        // the hotspot password is shown on the timer's Wi-Fi tab, never over USB
+        Serial.printf("machine %s, host %s.local, hotspot %s\r\n", Store::machineName(),
+            Store::hostName().c_str(), Store::apSsid().c_str());
         Serial.printf("storage: %s; microSD %s; MQTT %s\r\n", Storage::flashInfo().c_str(),
             Storage::sdInfo().c_str(), Mqtt::status().c_str());
     }

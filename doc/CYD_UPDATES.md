@@ -21,11 +21,24 @@ Since cyd-r8 (tightened in cyd-r9) the timer protects against this in three ways
    accept it.
 2. **Screen rescue with no screen at all.** Press **RST** three times in a
    row (or unplug and replug three times), each within 8 seconds of the last
-   start. The timer then switches to the next panel type: ILI9341, then
-   ST7789, then ST7789 alt. It also resets invert and swap. Repeat until you
-   get a picture.
+   start. The timer then tries the next panel type: ILI9341, then ST7789,
+   then ST7789 alt. It also resets invert and swap. It shows the same "Can
+   you read this?" box. Tap **Keep** twice to keep it. If nobody taps within
+   15 s, it goes back to the last setting that was confirmed, so stray resets
+   (a power flicker, a PC tool resetting the board) can't leave a good board
+   on a white screen. Still white? Do the three resets again, before the 15 s
+   run out, to try the type after that.
+   The last confirmed setting is stored apart from the other settings. A
+   change that wasn't confirmed before a restart asks again at the next
+   start.
 3. **USB console**: `panel 0`, `panel 1` or `panel 2` (115200 baud) sets it
    directly.
+
+The hotspot password is shown only on the timer's Wi-Fi tab. It is never
+printed over USB and is left out of backup files.
+
+A missing GY-521 is retried once a second, so the USB log stays readable.
+The timer goes back to full speed as soon as the sensor answers.
 
 A restored backup keeps this board's own screen settings, so a backup from
 the other timer can't blank this one.

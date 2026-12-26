@@ -656,7 +656,13 @@ namespace {
         String j = "{\"kind\":\"e61-cyd-backup\",\"fw\":\"" FW_VERSION "\",\"machine\":\"";
         j += jsonEscape(Store::machineName());
         j += "\",\"settings\":\"";
-        hexOut(j, (const uint8_t*)&Store::s, sizeof(Settings));
+        {
+            // the hotspot password stays on this timer (restore keeps the
+            // receiving timer's own anyway)
+            Settings cp = Store::s;
+            memset(cp.apPass, 0, sizeof(cp.apPass));
+            hexOut(j, (const uint8_t*)&cp, sizeof(Settings));
+        }
         j += "\",\"counters\":\"";
         hexOut(j, (const uint8_t*)&Store::c, sizeof(Counters));
         const uint8_t* h; size_t hl; int head, count;
@@ -796,8 +802,8 @@ namespace {
         dns.start(53, "*", WiFi.softAPIP());
         ap = true;
         apAuto = automatic;
-        Serial.printf("Setup hotspot %s (password %s) up, open http://%s\r\n", Store::apSsid().c_str(),
-                      Store::s.apPass, WiFi.softAPIP().toString().c_str());
+        Serial.printf("Setup hotspot %s up (password on the timer's Wi-Fi tab), open http://%s\r\n",
+                      Store::apSsid().c_str(), WiFi.softAPIP().toString().c_str());
     }
 
     void stopAp() {

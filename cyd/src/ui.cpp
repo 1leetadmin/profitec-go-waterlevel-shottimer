@@ -1929,8 +1929,33 @@ namespace {
         lastWake = millis();
     }
 
+    // The last confirmed screen setting lives in its own flash area, apart
+    // from the settings, so it survives a restart in the middle of a check.
+    void saveGoodScreen() {
+        Preferences rp;
+        rp.begin("e61boot", false);
+        uint8_t g[4] = {goodScreen.panel, goodScreen.invert, goodScreen.swapRB, goodScreen.rotation};
+        rp.putBytes("good", g, 4);
+        rp.end();
+    }
+
+    void loadGoodScreen() {
+        Preferences rp;
+        rp.begin("e61boot", false);
+        uint8_t g[4];
+        bool have = rp.getBytesLength("good") == 4 && rp.getBytes("good", g, 4) == 4;
+        rp.end();
+        if(have && g[0] < NUM_PANELS && g[1] <= 1 && g[2] <= 1 && g[3] <= 1) {
+            goodScreen = {g[0], g[1], g[2], g[3]};
+        } else {
+            goodScreen = curScreen();         // first start: what it booted with counts as good
+            saveGoodScreen();
+        }
+    }
+
     void screenKeep() {
         goodScreen = curScreen();
+        saveGoodScreen();
         checkUntil = 0;
         Store::save();
         Extras::beep(Extras::B_SAVED);
@@ -1957,7 +1982,8 @@ namespace {
         char b[48];
         snprintf(b, sizeof(b), "Tap Keep twice, or it goes back in %d s", (int)((int32_t)(checkUntil - millis()) / 1000) + 1);
         spr.drawString(b, W / 2, 86, 2);
-        spr.drawString("Red / green / blue look wrong? Undo.", W / 2, 106, 2);
+        if(rescueUntil && (int32_t)(millis() - rescueUntil) < 0) spr.drawString(rescueMsg, W / 2, 106, 2);
+        else spr.drawString("Red / green / blue look wrong? Undo.", W / 2, 106, 2);
         spr.fillRoundRect(R_CHK_KEEP.x, R_CHK_KEEP.y, R_CHK_KEEP.w, R_CHK_KEEP.h, 8, TFT_BLACK);
         spr.setTextColor(TFT_WHITE, TFT_BLACK);
         spr.drawString(checkKeepOnce ? "Again" : "Keep", R_CHK_KEEP.x + R_CHK_KEEP.w / 2, R_CHK_KEEP.y + R_CHK_KEEP.h / 2, 4);
@@ -1967,12 +1993,12 @@ namespace {
     }
 
     void drawRescue(const Palette& p) {
-        if(!rescueUntil || (int32_t)(millis() - rescueUntil) >= 0) return;
+        if(!rescueUntil || (int32_t)(millis() - rescueUntil) >= 0 || checking()) return;
         spr.fillRect(0, 0, W, 40, TFT_WHITE);
         spr.setTextDatum(MC_DATUM);
         spr.setTextColor(TFT_BLACK, TFT_WHITE);
         spr.drawString(rescueMsg, W / 2, 12, 2);
-        spr.drawString("Still wrong? Press RST 3 times quickly again.", W / 2, 29, 1);
+        spr.drawString("Readable? Tap Keep twice. Still wrong? RST 3 times again.", W / 2, 29, 1);
     }
 
     // Screen rescue without a working screen: 3 resets (RST button or
@@ -1988,7 +2014,7 @@ namespace {
             Store::s.invert = 0;
             Store::s.swapRB = 0;
             Store::save();
-            snprintf(rescueMsg, sizeof(rescueMsg), "Screen rescue: panel is now %s", PANEL_NAMES[Store::s.panel]);
+            snprintf(rescueMsg, sizeof(rescueMsg), "Screen rescue: trying %s", PANEL_NAMES[Store::s.panel]);
             rescueUntil = millis() + 20000;
             Serial.println(rescueMsg);
         }
@@ -2696,9 +2722,13 @@ void begin() {
     lastWake = millis();
     ledcAttachChannel(PIN_TFT_BL, 5000, 8, CH_BL);
     setBacklight(0);
+    loadGoodScreen();
     bootRescueCheck();
     setupPanel();
-    goodScreen = curScreen();
+    // A rescue, or a change from the web page / console that was never
+    // confirmed before a restart, still needs its Keep: with nobody there it
+    // goes back to the last confirmed setting.
+    screenChanged();
     loadThemeFile();
     refreshPresetItems();
     bool holdCal = false;

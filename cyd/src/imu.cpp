@@ -162,9 +162,29 @@ namespace {
         TickType_t last = xTaskGetTickCount();
         uint8_t raw[6];
         for(;;) {
+            // No sensor (never found, or 50 failed reads in a row = unplugged):
+            // look for it once a second instead of 500 times, so the I2C driver
+            // doesn't flood the USB log. Full rate again as soon as it answers.
+            if(!ok || consecErr >= 50) {
+                bool found = false;
+                const uint8_t addrs[2] = {ADDR_LO, ADDR_HI};
+                for(uint8_t a : addrs) {
+                    if(probe(a) && who != 0x00 && who != 0xFF) { found = true; break; }
+                }
+                if(found && configure()) {
+                    ok = true;
+                    consecErr = 0;
+                    resets++;
+                    last = xTaskGetTickCount();
+                    continue;
+                }
+                ok = false;
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                last = xTaskGetTickCount();
+                continue;
+            }
             if(readRegs(0x3B, raw, 6)) {
                 consecErr = 0;
-                if(!ok) { ok = configure(); }
                 int16_t v[3];
                 for(int a = 0; a < 3; a++) v[a] = (int16_t)((raw[a * 2] << 8) | raw[a * 2 + 1]);
                 addSample(v);
@@ -186,7 +206,7 @@ namespace Imu {
 
 bool begin() {
     Wire.begin(PIN_CN1_IO27, PIN_CN1_IO22, 400000);
-    ok = probe(ADDR_LO) || probe(ADDR_HI);
+    ok = (probe(ADDR_LO) && who != 0x00 && who != 0xFF) || (probe(ADDR_HI) && who != 0x00 && who != 0xFF);
     if(ok) ok = configure();
     // Run the sampler even without a sensor: it keeps retrying, so a sensor
     // plugged in later (or a loose wire) recovers on its own.
