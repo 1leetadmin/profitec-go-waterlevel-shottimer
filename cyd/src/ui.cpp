@@ -11,6 +11,7 @@
 #include "net.h"
 #include "storage.h"
 #include "looks.h"
+#include "lookplay.h"
 #include <TFT_eSPI.h>
 #include <time.h>
 #include <qrcode.h>
@@ -2280,8 +2281,22 @@ namespace {
         return mode == M_PAGE && (s == Shot::RUNNING || s == Shot::ARMING || s == Shot::RESULT);
     }
 
+    // A look file has the whole screen during a shot. Messages and questions are drawn by the timer
+    // itself, so the built-in face takes over while one is up.
+    bool lookUp = false;             // a look is on the screen now
+    bool overlayUp() {
+        return (int32_t)(millis() - toastUntil) < 0 || undoVisible() || checking() ||
+               (rescueUntil && (int32_t)(millis() - rescueUntil) < 0);
+    }
+    bool drawLook() {
+        Shot::State s = Shot::state();
+        bool shot = (s == Shot::RUNNING || s == Shot::ARMING) && (mode == M_PAGE || mode == M_LOCK);
+        lookUp = shot && !Net::updating() && !overlayUp() && LookPlay::draw(tft, (uint8_t*)spr.getPointer(), !lookUp);
+        return lookUp;
+    }
+
     void render() {
-        if(!sprOk) return;
+        if(!sprOk || drawLook()) return;
         Palette p = pal();
         spr.fillSprite(p.bg);
         if(Net::updating()) drawUpdating(p);
@@ -2603,7 +2618,7 @@ namespace {
         Shot::State s = Shot::state();
         if(s == Shot::RESULT) { handleDetailTouch(in, true); return; }
         if(s == Shot::RUNNING || s == Shot::ARMING) {
-            if(Store::s.shotFace == 2) {               // minimal: hold = stop, tap = first drip
+            if(lookUp || Store::s.shotFace == 2) {     // look file or minimal: hold = stop, tap = first drip
                 if(in.ev == Touch::LONG) { Shot::manualStop(); Extras::beep(Extras::B_CLICK); }
                 else if(in.ev == Touch::TAP && Shot::dripS() == 0) { Shot::markDrip(); Extras::beep(Extras::B_CLICK); }
                 return;
@@ -2881,8 +2896,9 @@ void loop() {
     if(s == Shot::RESULT && prevState == Shot::RUNNING && !Shot::lastWasFlush()) Extras::beep(Extras::B_END);
     prevState = s;
 
-    // alert flash
-    bool alerting = s == Shot::RUNNING && Store::s.alertS > 0 && Shot::elapsedS() >= Store::s.alertS;
+    // alert flash. A look also shows the target flash this way
+    bool alerting = s == Shot::RUNNING && ((Store::s.alertS > 0 && Shot::elapsedS() >= Store::s.alertS) ||
+                                           (lookUp && (int32_t)(millis() - flashUntil) < 0));
     if(alerting) {
         if(millis() - alertToggle > 250) {
             alertToggle = millis();

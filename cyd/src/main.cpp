@@ -13,6 +13,7 @@
 #include "net.h"
 #include "storage.h"
 #include "looks.h"
+#include "lookplay.h"
 #include "mqtt.h"
 #include <esp_ota_ops.h>
 
@@ -194,6 +195,7 @@ void loop() {
     }
     Mqtt::loop();
     Ui::loop();
+    LookPlay::loop();
     Extras::loop();
     Net::loop();
     serialLoop();

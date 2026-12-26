@@ -18,3 +18,5 @@ and one D1 database. The look files themselves are never in this repository.
 ## Test
 
 `npm install`, then `npm test`. It runs the library locally with a throwaway database.
+
+To make a look file: `node make-look.mjs <number> "<name>" <picture> <drawing.bin> <out.e61look>`. Keep look files out of this repository, it is public.

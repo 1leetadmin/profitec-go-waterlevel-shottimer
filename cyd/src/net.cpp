@@ -7,6 +7,7 @@
 #include "webpage.h"
 #include "storage.h"
 #include "looks.h"
+#include "lookplay.h"
 #include "mqtt.h"
 #include <stddef.h>
 #include <WiFi.h>
@@ -580,6 +581,7 @@ namespace {
             updPct = 0;
             Ui::wake();
             Serial.printf("Update: %s\r\n", u.filename.c_str());
+            LookPlay::release();
             if(!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) Update.printError(Serial);
         } else if(u.status == UPLOAD_FILE_WRITE) {
             if(!upd) return;
@@ -691,6 +693,7 @@ namespace {
         String j = "{\"card\":";
         j += Looks::onCard() ? "true" : "false";
         j += ",\"room\":\"" + jsonEscape(Looks::room().c_str()) + "\",\"active\":" + String(Store::s.look);
+        j += ",\"problem\":\"" + jsonEscape(LookPlay::problem()) + "\"";
         j += ",\"lib\":" + String(Store::s.libUrl[0] && Store::s.libCode[0] ? "true" : "false") + ",\"items\":[";
         for(int i = 0; i < Looks::count(); i++) {
             const Looks::Entry& e = Looks::at(i);

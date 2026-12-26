@@ -37,7 +37,7 @@ namespace {
             memmove(&list[i + 1], &list[i], (n - i) * sizeof(list[0]));
             n++;
         }
-        list[i].num = h.num; list[i].on = on; list[i].size = h.size;
+        list[i].num = h.num; list[i].on = on; list[i].size = h.size; list[i].crc = h.crc;
         memcpy(list[i].name, h.name, 24); list[i].name[24] = 0;
     }
 

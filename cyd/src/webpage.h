@@ -249,7 +249,7 @@ async function loadLooks(){try{LK=await(await fetch("/api/looks")).json()}catch(
  g.append(el("div",{className:LK.active?"":"use"},el("div",{className:"t"},el("b",{textContent:"Built-in shot face"}),el("br"),LK.active?lkBtn("Use this",()=>lkAct("use",0,"Using the built-in shot face")):el("small",{textContent:"In use now"}))));
  LK.items.forEach(k=>{const u=k.num==LK.active&&k.on,c=el("input",{type:"checkbox",checked:k.on,onchange:()=>lkAct(c.checked?"on":"off",k.num,k.name+(c.checked?" ticked":" unticked"))});
   g.append(el("div",{className:u?"use":""},el("img",{alt:"",loading:"lazy",src:"/api/looks/pic?num="+k.num+"&s="+k.size}),el("div",{className:"t"},el("label",{},c,k.name),
-   u?el("small",{textContent:"In use now "}):lkBtn("Use this",()=>lkAct("use",k.num,"Using "+k.name)),lkBtn("Delete",()=>{if(confirm("Delete "+k.name+" from this timer?"))lkAct("delete",k.num,k.name+" deleted")},1))))});
+   u?el("small",{textContent:LK.problem?LK.problem+". The built-in shot face is shown instead. ":"In use now "}):lkBtn("Use this",()=>lkAct("use",k.num,"Using "+k.name)),lkBtn("Delete",()=>{if(confirm("Delete "+k.name+" from this timer?"))lkAct("delete",k.num,k.name+" deleted")},1))))});
  loadLib()}
 async function lkAct(a,n,ok){lkSay("...");try{const r=await fetch("/api/looks",{method:"POST",body:new URLSearchParams({act:a,num:n})});lkSay(r.ok?ok:await r.text())}catch(e){lkSay("The timer didn't answer. Try again.")}await loadLooks()}
 async function lkSend(b,name){const fd=new FormData();fd.append("look",b,"look.e61look");

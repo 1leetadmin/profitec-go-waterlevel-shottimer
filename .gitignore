@@ -4,3 +4,5 @@
 *.log
 *.gz
 *.out
+# look artwork is for customers only and this repository is public
+*.e61look

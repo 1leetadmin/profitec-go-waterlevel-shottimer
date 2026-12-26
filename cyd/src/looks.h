@@ -25,7 +25,7 @@ static_assert(sizeof(LookHead) == 64, "look file header");
 
 namespace Looks {
     const int MAX = 60;
-    struct Entry { uint16_t num; bool on; uint32_t size; char name[25]; };
+    struct Entry { uint16_t num; bool on; uint32_t size; uint32_t crc; char name[25]; };
 
     void begin();                       // after Storage::begin()
     bool rescan();                      // look for a card again; true = card found
@@ -37,7 +37,7 @@ namespace Looks {
 
     String setOn(uint16_t num, bool on);    // "" = done, else what went wrong
     String remove(uint16_t num);
-    bool open(uint16_t num, File& f, LookHead& h);   // header checked
+    bool open(uint16_t num, fs::File& f, LookHead& h);   // header checked
     bool verify(uint16_t num);          // reads the whole file against its CRC
 
     // upload in pieces; the old file stays until the new one has been checked
