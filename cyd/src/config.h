@@ -72,7 +72,7 @@
 // Panel: 0 = ILI9341 (one micro-USB port), 1 = ST7789 (boards with micro-USB
 // and USB-C; ILI9341 start-up + inverted colours, the common fix), 2 = ST7789
 // with its own start-up sequence (try this if 1 looks wrong)
-#define DEF_PANEL 1
+#define DEF_PANEL 0               // ILI9341 start-up, no inversion, MADCTL 0x28: confirmed on Peter's two-USB board
 #define DEF_BRIGHTNESS 100
 #define DEF_NIGHT_DIM 15
 #define DEF_NIGHT_FROM 21

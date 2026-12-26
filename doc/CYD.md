@@ -86,10 +86,10 @@ hotspot). **Skip all** leaves it. The steps below are the same by hand.
    calibration: press the centre of three crosses with a fingernail or stylus.
    (Also Setup > Touch calibrate, or `touchcal` on the USB console.)
 2. Colours look wrong (negative image, or blue where it should be orange)?
-   Setup > **Panel**. Boards with both micro-USB and USB-C usually have an
-   ST7789 panel: try **ST7789** first (default), then **ST7789 alt**; boards
-   with one micro-USB port have an **ILI9341**. **Invert colours** and **Swap
-   red/blue** fine-tune it.
+   Setup > **Panel**. The default is **ILI9341** (no inversion), which is
+   confirmed correct on Peter's two-USB board. If yours looks wrong, try
+   **ST7789**, then **ST7789 alt**. **Invert colours** and **Swap red/blue**
+   fine-tune it. Each change asks you to confirm it (see `CYD_UPDATES.md`).
 3. Setup > **Machine**: pick Rocket or VBM (names can be changed on the web
    page). Each machine keeps its own calibration.
 4. Mount the sensor (`doc/CYD_INSTALL.md`; use Setup > **Signal meter** to

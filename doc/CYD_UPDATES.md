@@ -34,9 +34,12 @@ The timer doesn't use the BOOT button (GPIO0) for anything, so the PC's
 serial auto-reset can't change its settings. That fault was in a test file,
 not in the timer.
 
-Default panel: **ST7789** (panel 1, which is the ILI9341 start-up with
-inversion). It matches what the two-USB boards need most often. If yours is
-white on first start, use the screen rescue.
+Default panel (cyd-r10 on): **ILI9341** (panel 0: ILI9341 start-up, no
+inversion, landscape MADCTL 0x28). All colours were confirmed correct on
+Peter's two-USB board. cyd-r8 and cyd-r9 defaulted to panel 1 (inverted), so
+after a full flash of those, colours look like a negative: choose Setup >
+Panel > ILI9341 or type `panel 0`. If a board is white on first start, use
+the screen rescue.
 
 ## Firmware updates over Wi-Fi (OTA)
 
