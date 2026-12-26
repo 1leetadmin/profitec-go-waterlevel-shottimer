@@ -8,13 +8,17 @@ CYD is sold with two different screen chips (ILI9341 and ST7789) that look
 identical from the outside, and the chip doesn't reliably report which one
 it is.
 
-Since cyd-r8 the timer protects against this in three ways:
+Since cyd-r8 (tightened in cyd-r9) the timer protects against this in three ways:
 
 1. **Every screen change has to be confirmed.** Panel, invert, swap red/blue
    and rotation all count, whether you change them on the screen, on the web
    page or over USB. After a change a black-on-white box asks "Can you read
-   this?". If you don't tap **Keep** within 15 seconds, the old setting comes
-   back by itself. A setting you can't see therefore never sticks.
+   this?". If you don't tap **Keep** twice within 15 seconds, the old setting
+   comes back by itself. A setting you can't see therefore never sticks.
+   Touches only count once the finger that made the change has lifted and a
+   second has passed. Keep also needs two separate taps. That way a finger
+   still on the screen, or one stray touch on an unreadable screen, can't
+   accept it.
 2. **Screen rescue with no screen at all.** Press **RST** three times in a
    row (or unplug and replug three times), each within 8 seconds of the last
    start. The timer then switches to the next panel type: ILI9341, then

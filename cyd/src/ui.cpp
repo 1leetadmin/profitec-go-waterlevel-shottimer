@@ -1911,9 +1911,20 @@ namespace {
     bool checking() { return checkUntil && (int32_t)(millis() - checkUntil) < 0; }
 
     // call after any screen setting changed (Setup, web page, console)
+    // Touches only count once the finger that made the change has lifted, 1 s
+    // has passed, and a new touch went down after that. Keep needs two taps,
+    // so a stray touch on an unreadable screen can't accept it.
+    uint32_t checkArmAt = 0;
+    bool checkNeedLift = false, checkFreshDown = false, checkKeepOnce = false;
+
     void screenChanged() {
         if(sameScreen(curScreen(), goodScreen)) { checkUntil = 0; return; }
         checkUntil = millis() + 15000;
+        checkArmAt = millis() + 1000;
+        checkNeedLift = true;
+        checkFreshDown = false;
+        checkKeepOnce = false;
+        repeatDir = 0;
         isAsleep = false;
         lastWake = millis();
     }
@@ -1944,12 +1955,12 @@ namespace {
         spr.setTextColor(TFT_BLACK, TFT_WHITE);
         spr.drawString("Can you read this?", W / 2, 52, 4);
         char b[48];
-        snprintf(b, sizeof(b), "Tap Keep, or it goes back in %d s", (int)((int32_t)(checkUntil - millis()) / 1000) + 1);
+        snprintf(b, sizeof(b), "Tap Keep twice, or it goes back in %d s", (int)((int32_t)(checkUntil - millis()) / 1000) + 1);
         spr.drawString(b, W / 2, 86, 2);
         spr.drawString("Red / green / blue look wrong? Undo.", W / 2, 106, 2);
         spr.fillRoundRect(R_CHK_KEEP.x, R_CHK_KEEP.y, R_CHK_KEEP.w, R_CHK_KEEP.h, 8, TFT_BLACK);
         spr.setTextColor(TFT_WHITE, TFT_BLACK);
-        spr.drawString("Keep", R_CHK_KEEP.x + R_CHK_KEEP.w / 2, R_CHK_KEEP.y + R_CHK_KEEP.h / 2, 4);
+        spr.drawString(checkKeepOnce ? "Again" : "Keep", R_CHK_KEEP.x + R_CHK_KEEP.w / 2, R_CHK_KEEP.y + R_CHK_KEEP.h / 2, 4);
         spr.drawRoundRect(R_CHK_UNDO.x, R_CHK_UNDO.y, R_CHK_UNDO.w, R_CHK_UNDO.h, 8, TFT_BLACK);
         spr.setTextColor(TFT_BLACK, TFT_WHITE);
         spr.drawString("Undo", R_CHK_UNDO.x + R_CHK_UNDO.w / 2, R_CHK_UNDO.y + R_CHK_UNDO.h / 2, 4);
@@ -2734,11 +2745,22 @@ void loop() {
     }
     bootRescueClear();
     if(checkUntil && !checking()) screenUndo();          // not confirmed in time
-    if(checking() && in.ev != Touch::NONE) {
-        if(in.ev == Touch::TAP && R_CHK_KEEP.hit(in.x, in.y)) screenKeep();
-        else if(in.ev == Touch::TAP && R_CHK_UNDO.hit(in.x, in.y)) screenUndo();
+    if(checking()) {
+        repeatDir = 0;                                   // no auto-repeat under the box
+        if(checkNeedLift && !Touch::down() && in.ev != Touch::DOWN) {
+            checkNeedLift = false;
+            checkArmAt = max(checkArmAt, millis() + 1000);
+        }
+        bool armed = !checkNeedLift && (int32_t)(millis() - checkArmAt) >= 0;
+        if(in.ev == Touch::DOWN && armed) checkFreshDown = true;
+        if(in.ev == Touch::TAP && armed && checkFreshDown) {
+            if(R_CHK_KEEP.hit(in.x, in.y)) {
+                if(checkKeepOnce) screenKeep(); else { checkKeepOnce = true; Extras::beep(Extras::B_CLICK); }
+            } else if(R_CHK_UNDO.hit(in.x, in.y)) screenUndo();
+            checkFreshDown = false;
+        }
+        if(in.ev != Touch::NONE) lastWake = millis();
         in.ev = Touch::NONE;
-        lastWake = millis();
     }
     if(input && idleActive()) {                      // a touch on the idle screen only wakes it
         swallowTouch = true;
