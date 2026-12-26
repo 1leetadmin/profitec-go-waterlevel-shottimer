@@ -98,3 +98,6 @@
 // ---------------- History ----------------
 #define HISTORY_LEN 50
 #define TRACE_LEN 600
+
+// ---------------- Looks library ----------------
+#define DEF_LIB_URL ""            // https address of the online looks library (see library/)

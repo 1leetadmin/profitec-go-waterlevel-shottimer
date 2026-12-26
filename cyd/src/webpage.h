@@ -27,6 +27,11 @@ input,select{width:100%;padding:8px;border-radius:6px;border:1px solid #444;back
 button.b{padding:10px 14px;border-radius:8px;border:0;background:var(--acc);color:#000;font-weight:600;font-size:15px;margin:8px 6px 0 0}
 button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;background:#111;border-radius:6px}
 .due{color:var(--o)}.ok{color:var(--g)}small{color:var(--dim)}h3{margin:4px 0 10px}
+.lk{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:10px 0}
+.lk>div{background:#262626;border-radius:8px;overflow:hidden;border:2px solid transparent}.lk>.use{border-color:var(--acc)}
+.lk img{display:block;width:100%;aspect-ratio:4/3;background:#000}.lk .t{padding:8px}.lk label{color:var(--fg);font-size:14px;margin:0 0 4px}
+.lk input{width:18px;height:18px;vertical-align:middle;margin:0 6px 0 0}.lk button.b{padding:7px 10px;font-size:13px;margin:6px 6px 0 0}
+#lkmsg{min-height:20px;margin:8px 0}summary{padding:8px 0;color:var(--dim)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 </style></head><body>
 <header><b>&#9749; E61 Timer</b><span id="clock"></span></header>
@@ -50,6 +55,17 @@ button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;backgroun
   <div class="two"><div><label>Bean (when no bag is picked)</label><input id="bean" maxlength="23"></div>
   <div><label>Grind</label><input id="grind" maxlength="7"></div></div>
   <button class="b" onclick="saveBean()">Save</button></div>
+</section>
+<section class="tab" id="t-looks">
+ <div class="card"><h3>On this timer</h3><small id="lkroom"></small>
+  <p id="lkmsg" role="status"></p><div class="lk" id="lks"></div>
+  <button class="b w" id="lkcard" onclick="lkAct('card',0,'Card found')">I've put a card in</button></div>
+ <div class="card"><h3>Library</h3><div id="lib"></div>
+  <details id="libset"><summary>Library code</summary><label>Your code</label><input id="lcode" maxlength="19" autocapitalize="characters" placeholder="ABCD-EFGH-JKMN">
+  <label>Library address</label><input id="lurl" maxlength="79" placeholder="https://...">
+  <button class="b" onclick="libSave()">Save</button></details></div>
+ <div class="card"><h3>Add from a file</h3><small>A look file ends in .e61look. You can pick several.</small>
+  <input type="file" id="lkf" multiple accept=".e61look" onchange="lkFiles()"></div>
 </section>
 <section class="tab" id="t-hist">
  <div class="card"><h3>Shot history</h3>
@@ -191,11 +207,11 @@ button.w{background:#444;color:var(--fg)}canvas{width:100%;height:90px;backgroun
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const tabs=[["live","Live"],["hist","History"],["recipes","Recipes"],["beans","Beans"],["set","Settings"],["svc","Service"],["sys","System"]];
+const tabs=[["live","Live"],["looks","Themes"],["hist","History"],["recipes","Recipes"],["beans","Beans"],["set","Settings"],["svc","Service"],["sys","System"]];
 let cur="live",S={};
 tabs.forEach(([k,n])=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>show(k);b.id="n-"+k;$("nav").appendChild(b)});
 function show(k){cur=k;tabs.forEach(([t])=>{$("t-"+t).classList.toggle("on",t==k);$("n-"+t).classList.toggle("on",t==k)});
- if(k=="hist")loadHist();if(k=="set"||k=="recipes"||k=="live"||k=="beans")loadSettings();}
+ if(k=="hist")loadHist();if(k=="set"||k=="recipes"||k=="live"||k=="beans")loadSettings();if(k=="looks")loadLooks();}
 function post(u,d){return fetch(u,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams(d)}).then(r=>{if(!r.ok)throw r;return r})}
 function mmss(s){return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
 function zone(t,d){if(d.zoneStyle==1)return t<d.green?"var(--g)":t<d.orange?"var(--o)":"var(--r)";
@@ -214,7 +230,7 @@ async function poll(){try{const d=await (await fetch("/api/status")).json();
  $("vib").textContent="vibration "+d.level.toFixed(2)+" / "+d.thresh.toFixed(2)+"  pump "+Math.round(d.ratio*100)+"%";
  $("live").textContent=d.level.toFixed(2);
  $("mach").textContent=d.machine+(d.drip>0?"  first drip "+d.drip+"s":"");$("bagl").textContent=d.bag?d.bag+(d.roastDays>=0?", "+d.roastDays+" days off roast":""):"";
- $("drift").style.display=d.drift?"block":"none";$("mqst").textContent=d.mqtt;$("sdinfo").textContent=d.sd;$("flinfo").textContent=d.flash;
+ $("drift").style.display=d.drift?"block":"none";$("mqst").textContent=d.mqtt;$("sdinfo").textContent=d.card;$("flinfo").textContent=d.flash;
  $("recipe").textContent=d.preset+" "+d.dose+"g > "+d.yield+"g, "+d.target+"s";
  $("warm").innerHTML=d.warmupLeft>0?'<span class="due">'+mmss(d.warmupLeft)+'</span>':'<span class="ok">READY</span>';
  $("today").textContent=d.today;$("avg").textContent=d.avg?d.avg+"s":"-";$("sd").textContent=d.avg?"\u00b1"+d.sd+"s":"-";
@@ -224,6 +240,33 @@ async function poll(){try{const d=await (await fetch("/api/status")).json();
   const a=document.createElement("span");a.textContent=s.name+": "+s.status;if(s.due)a.className="due";
   const b=document.createElement("button");b.className="b w";b.textContent="Done";b.onclick=()=>post("/api/service",{item:i});r.append(a,b);sv.appendChild(r)});
  }catch(e){$("state").textContent="offline"}}
+const el=(t,p,...k)=>{const e=Object.assign(document.createElement(t),p||{});e.append(...k);return e},lkSay=t=>$("lkmsg").textContent=t;
+const lkBtn=(t,f,w)=>el("button",{className:"b"+(w?" w":""),textContent:t,onclick:f});
+let LK={items:[]},LIB=null,libPics={};
+async function loadLooks(){try{LK=await(await fetch("/api/looks")).json()}catch(e){lkSay("The timer didn't answer. Try again.");return}
+ $("lkroom").textContent=LK.room+". Ticked looks can be picked on the timer, in Setup > Look.";$("lkcard").style.display=LK.card?"none":"";
+ const g=$("lks");g.textContent="";
+ g.append(el("div",{className:LK.active?"":"use"},el("div",{className:"t"},el("b",{textContent:"Built-in shot face"}),el("br"),LK.active?lkBtn("Use this",()=>lkAct("use",0,"Using the built-in shot face")):el("small",{textContent:"In use now"}))));
+ LK.items.forEach(k=>{const u=k.num==LK.active&&k.on,c=el("input",{type:"checkbox",checked:k.on,onchange:()=>lkAct(c.checked?"on":"off",k.num,k.name+(c.checked?" ticked":" unticked"))});
+  g.append(el("div",{className:u?"use":""},el("img",{alt:"",loading:"lazy",src:"/api/looks/pic?num="+k.num+"&s="+k.size}),el("div",{className:"t"},el("label",{},c,k.name),
+   u?el("small",{textContent:"In use now "}):lkBtn("Use this",()=>lkAct("use",k.num,"Using "+k.name)),lkBtn("Delete",()=>{if(confirm("Delete "+k.name+" from this timer?"))lkAct("delete",k.num,k.name+" deleted")},1))))});
+ loadLib()}
+async function lkAct(a,n,ok){lkSay("...");try{const r=await fetch("/api/looks",{method:"POST",body:new URLSearchParams({act:a,num:n})});lkSay(r.ok?ok:await r.text())}catch(e){lkSay("The timer didn't answer. Try again.")}await loadLooks()}
+async function lkSend(b,name){const fd=new FormData();fd.append("look",b,"look.e61look");
+ const r=await fetch("/api/looks/upload",{method:"POST",body:fd}).catch(()=>null);if(!r)throw Error("The timer didn't answer. Try again.");if(!r.ok)throw Error(await r.text());return name+" added"}
+async function lkFiles(){const o=[];for(const f of $("lkf").files){lkSay("Adding "+f.name+"...");try{o.push(await lkSend(f,f.name))}catch(e){o.push(f.name+": "+e.message)}}$("lkf").value="";await loadLooks();lkSay(o.join(". "))}
+async function libGet(p){let r;try{r=await fetch(LIB.url+"/api/looks"+p,{headers:{Authorization:"Bearer "+LIB.code}})}catch(e){throw Error("The library can't be reached. This phone or computer needs internet, not just the timer's hotspot.")}
+ if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||"The library had a problem.");return r}
+async function loadLib(){const g=$("lib");if(!LIB){try{LIB=await(await fetch("/api/looks/lib")).json()}catch(e){return}$("lcode").value=LIB.code;$("lurl").value=LIB.url}
+ if(!LIB.url||!LIB.code){g.textContent="Enter your library code to see the looks you can add.";$("libset").open=true;return}
+ let l;try{l=(await(await libGet("")).json()).looks}catch(e){g.textContent=e.message;return}
+ const box=el("div",{className:"lk"});g.textContent=l.length?"":"The library is empty.";g.append(box);
+ l.forEach(k=>{const h=LK.items.find(x=>x.num==k.num),im=el("img",{alt:""}),key=k.num+"-"+k.crc;
+  (libPics[key]=libPics[key]||libGet("/"+k.num+"/pic").then(r=>r.blob()).then(b=>URL.createObjectURL(b))).then(u=>im.src=u).catch(()=>delete libPics[key]);
+  box.append(el("div",{},im,el("div",{className:"t"},k.name,el("br"),el("small",{textContent:Math.ceil(k.size/1024)+" KB"}),el("br"),
+   lkBtn(h?"Add again":"Add",async e=>{e.target.disabled=true;lkSay("Adding "+k.name+"...");let m;try{m=await lkSend(await(await libGet("/"+k.num)).blob(),k.name)}catch(x){m=k.name+": "+x.message}await loadLooks();lkSay(m)},h))))})}
+async function libSave(){const u=$("lurl").value.trim().replace(/\/(admin)?\/*$/,"");if(u&&!/^https:\/\//.test(u)){lkSay("The library address starts with https://");return}
+ try{await post("/api/looks/lib",{url:u,code:$("lcode").value.trim()});LIB=null;$("libset").open=false;lkSay("Saved");loadLib()}catch(e){lkSay("Not saved (password?)")}}
 let H=[],SI=-1;const TN=["","sour","balanced","bitter"];
 async function loadHist(){H=await (await fetch("/api/history")).json();const tb=$("hist");tb.textContent="";
  H.forEach((r,i)=>{const tr=document.createElement("tr");tr.style.cursor="pointer";tr.onclick=()=>openShot(i);

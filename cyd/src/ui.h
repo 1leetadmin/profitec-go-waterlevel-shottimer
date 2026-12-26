@@ -15,6 +15,7 @@ namespace Ui {
     uint32_t warmupLeftS();  // seconds until READY (0 = ready/off)
     uint32_t onSinceS();
     void renderNow();
+    void looksChanged();     // the list of look files changed
     int themeCount();        // themes table (ui.cpp), for the web page
     const char* themeName(int i);
     String setThemes(const String& json);   // save + load /themes.json, returns a message

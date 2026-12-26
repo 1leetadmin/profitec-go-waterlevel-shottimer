@@ -6,6 +6,7 @@
 #include "ui.h"
 #include "webpage.h"
 #include "storage.h"
+#include "looks.h"
 #include "mqtt.h"
 #include <stddef.h>
 #include <WiFi.h>
@@ -144,7 +145,7 @@ namespace {
         j += ",\"drift\":" + String(Shot::driftWarning() ? "true" : "false");
         j += ",\"zoneStyle\":" + String(Store::s.zoneStyle);
         j += ",\"zoneWindow\":" + String(Store::s.zoneWindowS);
-        j += ",\"sd\":\"" + jsonEscape(Storage::sdInfo().c_str()) + "\"";
+        j += ",\"card\":\"" + jsonEscape(Storage::sdInfo().c_str()) + "\"";
         j += ",\"flash\":\"" + jsonEscape(Storage::flashInfo().c_str()) + "\"";
         j += ",\"mqtt\":\"" + jsonEscape(Mqtt::status().c_str()) + "\"";
         j += ",\"host\":\"" + Store::hostName() + "\"";
@@ -683,6 +684,108 @@ namespace {
         server.send(msg.startsWith("Saved") ? 200 : 400, "text/plain", msg);
     }
 
+    // ---------- looks: files on the card, managed on the Themes tab ----------
+    bool shotRunning() { Shot::State s = Shot::state(); return s == Shot::RUNNING || s == Shot::ARMING; }
+
+    void handleLooks() {
+        String j = "{\"card\":";
+        j += Looks::onCard() ? "true" : "false";
+        j += ",\"room\":\"" + jsonEscape(Looks::room().c_str()) + "\",\"active\":" + String(Store::s.look);
+        j += ",\"lib\":" + String(Store::s.libUrl[0] && Store::s.libCode[0] ? "true" : "false") + ",\"items\":[";
+        for(int i = 0; i < Looks::count(); i++) {
+            const Looks::Entry& e = Looks::at(i);
+            if(i) j += ",";
+            j += "{\"num\":" + String(e.num) + ",\"on\":" + (e.on ? "true" : "false") + ",\"size\":" + String(e.size) +
+                 ",\"name\":\"" + jsonEscape(e.name) + "\"}";
+        }
+        j += "]}";
+        server.sendHeader("Cache-Control", "no-store");
+        server.send(200, "application/json", j);
+    }
+
+    void handleLookPic() {
+        File f;
+        LookHead h;
+        if(!Looks::open(server.arg("num").toInt(), f, h) || !h.picLen || !f.seek(h.picOff)) {
+            if(f) f.close();
+            server.send(404, "text/plain", "No picture");
+            return;
+        }
+        static uint8_t buf[1024];
+        size_t left = h.picLen;
+        size_t k = f.read(buf, min(left, sizeof(buf)));
+        server.sendHeader("X-Content-Type-Options", "nosniff");
+        server.setContentLength(left);
+        server.send(200, buf[0] == 0x89 ? "image/png" : "image/jpeg", "");
+        while(k && server.client().connected()) {
+            server.sendContent((const char*)buf, k);
+            left -= k;
+            k = left ? f.read(buf, min(left, sizeof(buf))) : 0;
+        }
+        f.close();
+    }
+
+    void lookReply(const String& why) {
+        Ui::looksChanged();
+        server.send(why.length() ? 409 : 200, "text/plain", why.length() ? why : String("OK"));
+    }
+
+    void handleLookAct() {
+        if(!authOk()) return;
+        String act = server.arg("act"), why;
+        uint16_t num = server.arg("num").toInt();
+        if(shotRunning()) why = "A shot is running. Try again when it has finished";
+        else if(act == "on" || act == "off") why = Looks::setOn(num, act == "on");
+        else if(act == "delete") why = Looks::remove(num);
+        else if(act == "card") { if(!Looks::rescan()) why = "No card found. Use a FAT32 card and push it in until it clicks"; }
+        else if(act == "use") {
+            if(num && !Looks::verify(num)) why = "This look file is damaged. Delete it and add it again";
+            else {
+                if(num) why = Looks::setOn(num, true);
+                if(!why.length() && Store::s.look != num) { Store::s.look = num; Store::save(); }
+            }
+        } else why = "Unknown";
+        lookReply(why);
+    }
+
+    // the library's address and this customer's code; the page itself talks to the library
+    void handleLookLib() {
+        if(!authOk()) return;
+        if(server.method() == HTTP_POST) {
+            argStr("url", Store::s.libUrl, sizeof(Store::s.libUrl));
+            argStr("code", Store::s.libCode, sizeof(Store::s.libCode));
+            Store::save();
+        }
+        server.sendHeader("Cache-Control", "no-store");
+        server.send(200, "application/json", "{\"url\":\"" + jsonEscape(Store::s.libUrl) + "\",\"code\":\"" + jsonEscape(Store::s.libCode) + "\"}");
+    }
+
+    String lookWhy;             // what went wrong with the upload, "" = fine so far
+    uint16_t lookNum = 0;
+    void handleLookUpload() {
+        HTTPUpload& u = server.upload();
+        if(u.status == UPLOAD_FILE_START) {
+            lookNum = 0;
+            if(Store::s.webPass[0] && !ap && !server.authenticate("admin", Store::s.webPass)) lookWhy = "Password needed";
+            else if(shotRunning()) lookWhy = "A shot is running. Try again when it has finished";
+            else lookWhy = Looks::uploadBegin(server.clientContentLength());
+        } else if(u.status == UPLOAD_FILE_WRITE) {
+            if(!lookWhy.length()) {
+                lookWhy = Looks::uploadWrite(u.buf, u.currentSize);
+                if(lookWhy.length()) Looks::uploadAbort();
+            }
+        } else if(u.status == UPLOAD_FILE_END) {
+            if(!lookWhy.length()) lookWhy = Looks::uploadEnd(lookNum);
+        } else if(u.status == UPLOAD_FILE_ABORTED) Looks::uploadAbort();
+    }
+    void handleLookUploaded() {
+        if(Store::s.webPass[0] && !ap && !server.authenticate("admin", Store::s.webPass)) { server.requestAuthentication(); return; }
+        if(!lookNum && !lookWhy.length()) lookWhy = "No file received";
+        lookReply(lookWhy);
+        lookWhy = "";
+        lookNum = 0;
+    }
+
     void handleRestore() {
         if(!authOk()) return;
         String body = server.arg("plain");
@@ -788,6 +891,11 @@ namespace {
         server.on("/api/backup", HTTP_GET, handleBackup);
         server.on("/api/restore", HTTP_POST, handleRestore);
         server.on("/api/themes", handleThemes);
+        server.on("/api/looks", HTTP_GET, handleLooks);
+        server.on("/api/looks", HTTP_POST, handleLookAct);
+        server.on("/api/looks/pic", HTTP_GET, handleLookPic);
+        server.on("/api/looks/lib", handleLookLib);
+        server.on("/api/looks/upload", HTTP_POST, handleLookUploaded, handleLookUpload);
         server.on("/api/trace", HTTP_GET, handleTrace);
         server.on("/api/shot", HTTP_POST, handleShotEdit);
         server.on("/sd-shots.csv", HTTP_GET, handleSdFile);

@@ -32,7 +32,7 @@ namespace {
         p.end();
     }
 
-    void prune() {
+    void prune(size_t keepFree = KEEP_FREE) {
         if(!fsOk) return;
         // oldest first: numbers below nextId - KEEP, then by space
         for(int tries = 0; tries < 64; tries++) {
@@ -49,7 +49,7 @@ namespace {
                 if(!oldest || (uint16_t)(nextId - id) > (uint16_t)(nextId - oldest)) oldest = id;
             }
             dir.close();
-            bool full = LittleFS.totalBytes() - LittleFS.usedBytes() < KEEP_FREE;
+            bool full = LittleFS.totalBytes() - LittleFS.usedBytes() < keepFree;
             if(!oldest || (count <= KEEP && !full)) return;
             LittleFS.remove(runPath(oldest));
         }
@@ -86,12 +86,7 @@ void begin() {
     Serial.printf("Storage: flash %s, %s\r\n", fsOk ? "OK" : "FAILED", flashInfo().c_str());
 
     sdSpi.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
-    sdOk = SD.begin(PIN_SD_CS, sdSpi, 10000000, "/sd", 3);
-    if(sdOk && SD.cardType() == CARD_NONE) { SD.end(); sdOk = false; }
-    if(sdOk) {
-        if(!SD.exists("/e61")) SD.mkdir("/e61");
-        if(!SD.exists("/e61/runs")) SD.mkdir("/e61/runs");
-    }
+    sdRetry();
     Serial.printf("Storage: microSD %s\r\n", sdInfo().c_str());
 }
 
@@ -184,6 +179,25 @@ bool readRun(uint16_t id, uint16_t* lvl, uint8_t* rat, int& n, int max) {
 }
 
 bool sdPresent() { return sdOk; }
+
+bool sdRetry() {
+    SD.end();
+    sdOk = SD.begin(PIN_SD_CS, sdSpi, 10000000, "/sd", 3);
+    if(sdOk && SD.cardType() == CARD_NONE) { SD.end(); sdOk = false; }
+    if(sdOk) {
+        if(!SD.exists("/e61")) SD.mkdir("/e61");
+        if(!SD.exists("/e61/runs")) SD.mkdir("/e61/runs");
+    }
+    return sdOk;
+}
+
+fs::FS* disk() { return sdOk ? (fs::FS*)&SD : fsOk ? (fs::FS*)&LittleFS : nullptr; }
+
+bool makeRoom(size_t bytes) {
+    if(!fsOk) return false;
+    prune(bytes + KEEP_FREE);
+    return LittleFS.totalBytes() - LittleFS.usedBytes() >= bytes + 8 * 1024;
+}
 
 String sdInfo() {
     if(!sdOk) return "no card";

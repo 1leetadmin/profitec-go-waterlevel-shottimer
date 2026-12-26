@@ -27,6 +27,7 @@ Settings s;
 Counters c;
 void newFieldsR5();
 void newFieldsR7();
+void newFieldsLooks();
 
 void newFieldsR5() {
     s.profile = 0;
@@ -77,6 +78,13 @@ void newFieldsR7() {
     s.idleMode = 1;
     s.idleMin = 5;
     s.wipeLockS = 30;
+    newFieldsLooks();
+}
+
+void newFieldsLooks() {
+    s.look = 0;
+    strlcpy(s.libUrl, DEF_LIB_URL, sizeof(s.libUrl));
+    s.libCode[0] = 0;
 }
 
 void defaults() {
@@ -154,6 +162,8 @@ void begin() {
         s.prof[0].refillLvl = s.refillLvl; s.prof[0].refillLvlN = s.refillLvlN;
     }
     if(savedLen && savedLen > offsetof(Settings, profile) && savedLen <= offsetof(Settings, shotFace)) newFieldsR7();
+    // `look` may sit in what used to be padding at the end, so compare with the field after it
+    if(savedLen && savedLen > offsetof(Settings, shotFace) && savedLen <= offsetof(Settings, libUrl)) newFieldsLooks();
     memset(&c, 0, sizeof(c));
     loadPrefix("cnt", &c, sizeof(Counters));
     if(savedLen && savedLen != sizeof(Settings)) {
@@ -187,6 +197,8 @@ void begin() {
     if(s.idleMode > 2) s.idleMode = 0;
     if(s.idleMin == 0) s.idleMin = 5;
     if(s.wipeLockS < 10) s.wipeLockS = 30;
+    s.libUrl[sizeof(s.libUrl) - 1] = 0;
+    s.libCode[sizeof(s.libCode) - 1] = 0;
     if(s.bfCycles == 0) s.bfCycles = 5;
     if(s.zoneWindowS > 15) s.zoneWindowS = 3;
     if(!(s.shotLvl >= 0 && s.shotLvl < 100)) { s.shotLvl = 0; s.shotLvlN = 0; }

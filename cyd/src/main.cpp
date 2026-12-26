@@ -12,6 +12,7 @@
 #include "ui.h"
 #include "net.h"
 #include "storage.h"
+#include "looks.h"
 #include "mqtt.h"
 #include <esp_ota_ops.h>
 
@@ -137,6 +138,7 @@ void setup() {
     if(imuOk) Serial.println("Vibration: GY-521 found on CN1");
     else Serial.println("Vibration: GY-521 NOT FOUND - check CN1: SDA IO27, SCL IO22, 3V3, GND");
     Storage::begin();
+    Looks::begin();
     Shot::begin();
     Ui::begin();
     Net::begin();

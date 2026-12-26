@@ -132,6 +132,10 @@ struct Settings {
     uint8_t idleMode;        // 0 off, 1 big clock, 2 logo
     uint8_t idleMin;         // minutes without touch or pump before the idle screen
     uint8_t wipeLockS;       // screen lock length for wiping down
+    // ---- added for the Themes page ----
+    uint16_t look;           // number of the look file drawn during a shot (0 = the shot face)
+    char libUrl[80];         // online looks library, https://...
+    char libCode[20];        // this customer's code for it
 };
 
 struct Counters {

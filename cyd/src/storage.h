@@ -18,6 +18,9 @@ namespace Storage {
     // Read a recording back. lvl/rat must hold max values. false = not found.
     bool readRun(uint16_t id, uint16_t* lvl, uint8_t* rat, int& n, int max);
     bool sdPresent();
+    bool sdRetry();           // a card may have been put in: try again
+    fs::FS* disk();           // where looks go: the card, else the flash, else nullptr
+    bool makeRoom(size_t bytes);   // in the flash, by dropping the oldest recordings
     String sdInfo();          // "7.4 GB card, 12 MB used" / "no card"
     String flashInfo();       // "18 recordings, 61 of 128 KB"
     // Stream a card file to the web (shots.csv); false = no card / no file

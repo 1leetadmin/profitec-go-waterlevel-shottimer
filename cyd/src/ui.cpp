@@ -10,6 +10,7 @@
 #include "extras.h"
 #include "net.h"
 #include "storage.h"
+#include "looks.h"
 #include <TFT_eSPI.h>
 #include <time.h>
 #include <qrcode.h>
@@ -378,6 +379,9 @@ namespace {
     const char* profileNames[NUM_PROFILES];
     char bagLabel[NUM_BAGS + 1][24];
     const char* bagNames[NUM_BAGS + 1];
+    const char* lookNames[Looks::MAX + 1];   // Setup > Look: the ticked look files
+    uint16_t lookNums[Looks::MAX + 1];
+    uint8_t uiLook = 0;            // 0 = the built-in shot face
     uint8_t uiProfile = 0;         // edited copy: switching runs Store::switchProfile
     uint8_t uiBag = 0;             // 0 = none, 1.. = bag
 
@@ -389,6 +393,7 @@ namespace {
         {"Recipe", T_ENUM, &Store::s.preset, 0, NUM_PRESETS - 1, 1, presetNames, NUM_PRESETS, A_NONE, ""},
         {"Target time", T_U8, nullptr, 10, 60, 1, nullptr, 0, A_NONE, " s"},
         {"Bean bag", T_ENUM, &uiBag, 0, NUM_BAGS, 1, bagNames, NUM_BAGS + 1, A_NONE, ""},
+        {"Look", T_ENUM, &uiLook, 0, 0, 1, lookNames, 1, A_NONE, ""},
         {"Shot face", T_ENUM, &Store::s.shotFace, 0, 2, 1, FACE_NAMES, 3, A_NONE, ""},
         {"Theme", T_ENUM, &Store::s.theme, 0, (float)(NUM_BUILTIN - 1), 1, THEME_NAMES, NUM_BUILTIN, A_NONE, ""},
         {"Huge digits", T_ENUM, &Store::s.digitSize, 0, 1, 1, OFFON, 2, A_NONE, ""},
@@ -456,7 +461,7 @@ namespace {
         {"Restart", T_ACTION, nullptr, 0, 0, 0, nullptr, 0, A_RESTART, ""},
     };
     const int NUM_ITEMS = sizeof(items) / sizeof(items[0]);
-    const int NUM_BASIC = 15;           // the first rows above = Basic view
+    const int NUM_BASIC = 16;           // the first rows above = Basic view
     int IDX_TARGET = -1, IDX_GREEN = -1, IDX_ORANGE = -1;
     int nVisible() { return Store::s.setupAdvanced ? NUM_ITEMS : NUM_BASIC; }
 
@@ -482,6 +487,23 @@ namespace {
         {
             int ti = itemIndex("Theme");
             if(ti >= 0) { items[ti].maxV = NUM_THEMES - 1; items[ti].nLabels = NUM_THEMES; }
+        }
+        {
+            // a look that was deleted or unticked falls back to the shot face
+            int k = 1;
+            lookNames[0] = "Shot face";
+            lookNums[0] = 0;
+            uiLook = 0;
+            for(int i = 0; i < Looks::count(); i++) {
+                const Looks::Entry& e = Looks::at(i);
+                if(!e.on) continue;
+                if(e.num == Store::s.look) uiLook = k;
+                lookNames[k] = e.name;
+                lookNums[k++] = e.num;
+            }
+            Item& it = items[itemIndex("Look")];
+            it.maxV = k - 1;
+            it.nLabels = k;
         }
         for(int i = 0; i < NUM_PRESETS; i++) presetNames[i] = Store::s.presets[i].name;
         for(int i = 0; i < NUM_PROFILES; i++) profileNames[i] = Store::s.prof[i].name;
@@ -2356,6 +2378,7 @@ namespace {
         if(it.ptr == &Store::s.preset) refreshPresetItems();
         if(it.ptr == &Store::s.pumpHz) Imu::setPumpHz(Store::s.pumpHz);
         if(it.ptr == &uiProfile) { Store::switchProfile(uiProfile); refreshPresetItems(); }
+        if(it.ptr == &uiLook) Store::s.look = lookNums[uiLook];
         if(it.ptr == &uiBag) Store::s.activeBag = uiBag ? uiBag - 1 : 255;
         if(it.ptr == &Store::s.setupAdvanced) menuTop = 0;
     }
@@ -2919,6 +2942,13 @@ uint32_t onSinceS() { return (millis() - bootMs) / 1000; }
 void renderNow() {
     setBacklight(Store::s.brightness);
     render();
+}
+
+void looksChanged() {
+    if(mode == M_EDIT) mode = M_PAGE;        // the value being edited may be gone
+    refreshPresetItems();
+    if(!uiLook && Store::s.look && !Looks::find(Store::s.look) && Looks::onCard()) { Store::s.look = 0; Store::save(); }
+    wake();
 }
 
 int themeCount() { return NUM_THEMES; }
