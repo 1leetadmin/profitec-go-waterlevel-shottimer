@@ -198,6 +198,7 @@ void begin() {
     if(s.idleMin == 0) s.idleMin = 5;
     if(s.wipeLockS < 10) s.wipeLockS = 30;
     s.libUrl[sizeof(s.libUrl) - 1] = 0;
+    if(!s.libUrl[0]) strlcpy(s.libUrl, DEF_LIB_URL, sizeof(s.libUrl));
     s.libCode[sizeof(s.libCode) - 1] = 0;
     if(s.bfCycles == 0) s.bfCycles = 5;
     if(s.zoneWindowS > 15) s.zoneWindowS = 3;

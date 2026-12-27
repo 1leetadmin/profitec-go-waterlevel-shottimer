@@ -100,4 +100,4 @@
 #define TRACE_LEN 600
 
 // ---------------- Looks library ----------------
-#define DEF_LIB_URL ""            // https address of the online looks library (see library/)
+#define DEF_LIB_URL "https://e61-looks.1leetadmin.workers.dev"         // https address of the online looks library (see library/)
